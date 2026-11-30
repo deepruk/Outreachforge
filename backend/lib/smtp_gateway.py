@@ -60,7 +60,7 @@ def send_message(sender: dict, recipient: str, message) -> str:
         "email": email,
         "app_password": password,
         "to": recipient,
-        "raw_message_b64": base64.b64encode(message.as_bytes()).decode("ascii"),
+        "raw_message_b64": base64.b64encode(\n            message.as_bytes().replace(b"\\r\\n", b"\\n").replace(b"\\n", b"\\r\\n")\n        ).decode("ascii"),
         "message_id": message_id,
     }
     result = _post("/v1/send", payload)
