@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from lib import mailer
-from lib.google_gmail import encrypt_refresh_token
+from lib.google_gmail import encrypt_refresh_token, encrypt_sender_password
 from lib.auth import current_user
 from lib.db import db
 from lib.sender_health import compute_health
@@ -268,12 +268,20 @@ async def create_sender(body: SenderIn, user: dict = Depends(current_user)):
     if await db.senders.find_one({"user_id": user["id"], "email": email}):
         raise HTTPException(status_code=409, detail="This sender is already connected")
     doc = body.model_dump()
-    doc.update(id=new_id(), user_id=user["id"], email=email, status="active", last_error="",
+    doc.update(id=new_id(), user_id=user["id"], email=email, auth_type="smtp", status="active", last_error="",
                last_uid=0, last_synced_at=None, created_at=now())
     if not doc["imap_user"]:
         doc["imap_user"] = doc["smtp_user"]
     if not doc["imap_pass"]:
         doc["imap_pass"] = doc["smtp_pass"]
+    # Store App Passwords encrypted at rest. The same stable Fernet key used for
+    # Google refresh tokens is reused; plaintext fields remain empty for new records.
+    if doc.get("smtp_pass"):
+        doc["smtp_pass_enc"] = encrypt_sender_password(doc["smtp_pass"])
+        doc["smtp_pass"] = ""
+    if doc.get("imap_pass"):
+        doc["imap_pass_enc"] = encrypt_sender_password(doc["imap_pass"])
+        doc["imap_pass"] = ""
     await db.senders.insert_one(doc)
     return await _out(doc)
 
@@ -282,6 +290,12 @@ async def create_sender(body: SenderIn, user: dict = Depends(current_user)):
 async def update_sender(sid: str, body: SenderUpdate, user: dict = Depends(current_user)):
     s = await _get(user, sid)
     upd = body.model_dump(exclude_none=True)
+    if upd.get("smtp_pass"):
+        upd["smtp_pass_enc"] = encrypt_sender_password(upd["smtp_pass"])
+        upd["smtp_pass"] = ""
+    if upd.get("imap_pass"):
+        upd["imap_pass_enc"] = encrypt_sender_password(upd["imap_pass"])
+        upd["imap_pass"] = ""
     if s["status"] == "demo":
         upd.pop("status", None)
     if upd.get("status") == "active":
