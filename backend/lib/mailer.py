@@ -1,5 +1,6 @@
 """Blocking SMTP/IMAP helpers — always call through asyncio.to_thread."""
 import email
+import os
 import random
 import html
 import imaplib
