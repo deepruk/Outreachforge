@@ -153,7 +153,7 @@ async function handleTest(body: SendBody): Promise<Response> {
   let session: SmtpSession | undefined;
   try {
     session = await openSession(body.email, body.app_password);
-    await session.command("QUIT", [221]);
+    try { await session.command("QUIT", [221]); } catch { /* authentication already succeeded */ }
     return json({ ok: true, smtp_ok: true });
   } catch (error) {
     return json({ ok: false, smtp_ok: false, error: error instanceof Error ? error.message.slice(0, 300) : "SMTP connection failed" }, 502);
