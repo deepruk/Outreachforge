@@ -1,4 +1,4 @@
-name = "rohenceflow-gmail-smtp-gateway"
+name = "outreachforge"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = true
