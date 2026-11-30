@@ -178,7 +178,9 @@ async function handleSend(body: SendBody): Promise<Response> {
     await session.command("DATA", [354]);
     await session.write(dotStuff(raw));
     const accepted = await session.response([250]);
-    await session.command("QUIT", [221]);
+    // The message is accepted once Gmail returns 250 after DATA. A later QUIT
+    // failure must not turn a confirmed delivery into a retryable send failure.
+    try { await session.command("QUIT", [221]); } catch { /* acceptance is already confirmed */ }
     return json({ ok: true, accepted: true, message_id: body.message_id || "", smtp_response: accepted.slice(0, 200) });
   } catch (error) {
     return json({ ok: false, accepted: false, error: error instanceof Error ? error.message.slice(0, 300) : "SMTP send failed" }, 502);
