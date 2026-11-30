@@ -52,4 +52,7 @@ async def current_user(request: Request) -> dict:
     user = await db.users.find_one({"id": payload.get("sub")}, {"_id": 0})
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
+    # Legacy accounts created before email verification remain usable.
+    if user.get("email_verified") is False:
+        raise HTTPException(status_code=403, detail="Verify your email address to continue")
     return user
