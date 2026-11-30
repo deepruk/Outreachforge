@@ -1,0 +1,14 @@
+{
+  "name": "outreachforge-gmail-smtp-worker",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "deploy": "wrangler deploy --config wrangler.toml",
+    "typecheck": "tsc --noEmit --project tsconfig.worker.json"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20261201.0",
+    "typescript": "^5.7.2",
+    "wrangler": "^4.0.0"
+  }
+}
