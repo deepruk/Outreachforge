@@ -17,14 +17,14 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 const PRESETS: Record<string, Partial<SenderIn> & { label: string; hint: string }> = {
-  gmail: { label: "Google / Gmail", smtp_host: "smtp.gmail.com", smtp_port: 587, smtp_security: "starttls", imap_host: "imap.gmail.com", imap_port: 993, hint: "Enable 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords." },
+  gmail: { label: "Google / Gmail", smtp_host: "smtp.gmail.com", smtp_port: 465, smtp_security: "ssl", imap_host: "imap.gmail.com", imap_port: 993, hint: "Enable 2-Step Verification, then create an App Password at myaccount.google.com/apppasswords." },
   outlook: { label: "Microsoft 365 / Outlook", smtp_host: "smtp.office365.com", smtp_port: 587, smtp_security: "starttls", imap_host: "outlook.office365.com", imap_port: 993, hint: "SMTP AUTH must be enabled for the mailbox in the Microsoft 365 admin center." },
   zoho: { label: "Zoho Mail", smtp_host: "smtp.zoho.com", smtp_port: 465, smtp_security: "ssl", imap_host: "imap.zoho.com", imap_port: 993, hint: "Generate an application-specific password in Zoho Accounts → Security." },
   custom: { label: "Custom SMTP / IMAP", hint: "Use the SMTP and IMAP details from your email provider." },
 };
 
 const EMPTY: SenderIn = {
-  email: "", from_name: "", smtp_host: "smtp.gmail.com", smtp_port: 587, smtp_security: "starttls", smtp_user: "", smtp_pass: "",
+  email: "", from_name: "", smtp_host: "smtp.gmail.com", smtp_port: 465, smtp_security: "ssl", smtp_user: "", smtp_pass: "",
   imap_host: "imap.gmail.com", imap_port: 993, imap_user: "", imap_pass: "", daily_limit: 40, signatures: [],
 };
 
@@ -249,7 +249,7 @@ function AddSenderDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
               <span className="grid size-5 place-items-center rounded-full bg-white text-xs font-bold text-blue-600">G</span>
               Continue with Google
             </Button>
-            <p className="text-center text-xs text-muted-foreground">Secure OAuth connection. No Gmail password or App Password required.</p>
+            <p className="text-center text-xs text-muted-foreground">Existing OAuth connection. To use Gmail SMTP instead, select Google / Gmail below and enter a Google App Password.</p>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {Object.entries(PRESETS).map(([k, p]) => (
                 <button key={k} type="button" onClick={() => applyPreset(k)} data-testid={`sender-preset-${k}`}

@@ -39,6 +39,18 @@ def decrypt_refresh_token(token: str) -> str:
         raise RuntimeError("Stored Google authorization is unreadable; reconnect this Gmail account") from exc
 
 
+def encrypt_sender_password(password: str) -> str:
+    """Encrypt SMTP/IMAP App Passwords at rest using the stable Fernet key."""
+    return _fernet().encrypt(password.encode("utf-8")).decode("ascii")
+
+
+def decrypt_sender_password(password_enc: str) -> str:
+    try:
+        return _fernet().decrypt(password_enc.encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError) as exc:
+        raise RuntimeError("Stored sender password is unreadable; update the sender credentials") from exc
+
+
 def access_token(sender: dict) -> str:
     refresh_token = decrypt_refresh_token(sender.get("google_refresh_token_enc", ""))
     client_id = os.environ.get("GOOGLE_CLIENT_ID", "")

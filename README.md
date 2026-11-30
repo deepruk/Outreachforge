@@ -233,3 +233,36 @@ The gmail.readonly scope is restricted. Before offering Gmail OAuth broadly in p
 - OAuth sends default to a conservative daily limit of 10. Adjust limits gradually and comply with Google's sending policies.
 
 After setting the environment variables, redeploy both services and test with a dedicated Gmail account before using a production mailbox.
+
+
+## Gmail SMTP gateway (Render Free)
+
+The application can keep its FastAPI backend and IMAP reply synchronization on Render Free while routing Gmail SMTP sends through the separate Cloudflare Worker in `smtp-gateway/`.
+
+### Backend environment variables
+
+Set these on the existing Render **backend web service**:
+
+- `SMTP_GATEWAY_URL`: deployed Worker origin, e.g. `https://rohenceflow-gmail-smtp-gateway.<account-subdomain>.workers.dev`.
+- `SMTP_GATEWAY_TOKEN`: the same long random secret configured as the Worker secret `GATEWAY_TOKEN`.
+- `GOOGLE_TOKEN_ENCRYPTION_KEY`: stable Fernet key already used for Google OAuth refresh tokens; it is also used to encrypt newly connected SMTP/IMAP App Passwords at rest. Do not rotate it without migrating all encrypted credentials.
+
+### Deploy the Worker
+
+Follow `smtp-gateway/README.md`. The Worker must be deployed and tested before setting `SMTP_GATEWAY_URL` and `SMTP_GATEWAY_TOKEN` on Render.
+
+### Sender setup
+
+Choose the **Google / Gmail** SMTP preset in Sender Accounts. It uses `smtp.gmail.com:465` with SSL/TLS and `imap.gmail.com:993` with SSL/TLS. Use a Google App Password where the Google account permits it.
+
+Existing Google OAuth senders remain supported. Existing IMAP reply synchronization remains on the FastAPI backend and is not routed through the SMTP gateway.
+
+New SMTP/IMAP App Passwords are encrypted at rest in MongoDB. Legacy sender records with plaintext credentials remain readable for compatibility; rotate/reconnect them to store encrypted credentials.
+
+### Operational constraints
+
+- The Worker only connects to Gmail SMTP on TCP 465; it does not accept arbitrary SMTP hosts.
+- The gateway sends one message per request and does not automatically retry uncertain SMTP sends.
+- The current gateway has a 5 MiB message limit.
+- Cloudflare Workers quotas and Gmail account sending limits still apply.
+- Validate one dedicated Gmail account and a single test email before enabling campaign traffic.
