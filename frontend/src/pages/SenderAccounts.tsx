@@ -249,7 +249,7 @@ function AddSenderDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
               <span className="grid size-5 place-items-center rounded-full bg-white text-xs font-bold text-blue-600">G</span>
               Continue with Google
             </Button>
-            <p className="text-center text-xs text-muted-foreground">Secure OAuth connection. No Gmail password or App Password required.</p>
+            <p className="text-center text-xs text-muted-foreground">Existing OAuth connection. To use Gmail SMTP instead, select Google / Gmail below and enter a Google App Password.</p>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {Object.entries(PRESETS).map(([k, p]) => (
                 <button key={k} type="button" onClick={() => applyPreset(k)} data-testid={`sender-preset-${k}`}
