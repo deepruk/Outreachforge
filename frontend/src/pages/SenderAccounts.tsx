@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, CheckCircle2, Copy, Heart, Loader2, MoreHorizontal, Pause, Play, Plug, Plus, Server, SlidersHorizontal, Trash2, XCircle } from "lucide-react";
+import { Activity, CheckCircle2, Copy, FileUp, Heart, Loader2, MoreHorizontal, Pause, Play, Plug, Plus, Server, SlidersHorizontal, Trash2, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api";
 import type { ConnectionTest, Sender, SenderIn, SenderUpdate, User, WorkspaceUpdate } from "@/lib/types";
@@ -27,6 +27,130 @@ const EMPTY: SenderIn = {
   email: "", from_name: "", smtp_host: "smtp.gmail.com", smtp_port: 465, smtp_security: "ssl", smtp_user: "", smtp_pass: "",
   imap_host: "imap.gmail.com", imap_port: 993, imap_user: "", imap_pass: "", daily_limit: 40, signatures: [],
 };
+
+
+type CsvRow = Record<string, string>;
+
+function parseCsv(text: string): CsvRow[] {
+  const rows: string[][] = [];
+  let row: string[] = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"' && quoted && text[i + 1] === '"') { cell += '"'; i++; }
+    else if (ch === '"') quoted = !quoted;
+    else if (ch === "," && !quoted) { row.push(cell.trim()); cell = ""; }
+    else if ((ch === "\n" || ch === "\r") && !quoted) {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell.trim()); cell = "";
+      if (row.some((v) => v !== "")) rows.push(row);
+      row = [];
+    } else cell += ch;
+  }
+  row.push(cell.trim());
+  if (row.some((v) => v !== "")) rows.push(row);
+  if (rows.length < 2) return [];
+  const headers = rows[0].map((h) => h.trim().toLowerCase().replace(/[\s-]+/g, "_"));
+  return rows.slice(1).map((values) => Object.fromEntries(headers.map((h, i) => [h, values[i] ?? ""])));
+}
+
+const BULK_CSV_TEMPLATE = "email,from_name,smtp_host,smtp_port,smtp_security,smtp_user,smtp_pass,imap_host,imap_port,imap_user,imap_pass,daily_limit\nuser@example.com,Alex,smtp.gmail.com,465,ssl,user@example.com,APP_PASSWORD,imap.gmail.com,993,user@example.com,,40\n";
+
+function BulkImportDialog({ open, onOpenChange, onImported }: { open: boolean; onOpenChange: (v: boolean) => void; onImported: () => void }) {
+  const [rows, setRows] = useState<CsvRow[]>([]);
+  const [fileName, setFileName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [results, setResults] = useState<{ email: string; ok: boolean; message: string }[]>([]);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const downloadTemplate = () => {
+    const blob = new Blob([BULK_CSV_TEMPLATE], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href = url; a.download = "sender-accounts-template.csv"; a.click();
+    URL.revokeObjectURL(url);
+  };
+  const loadFile = async (file?: File) => {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".csv")) { toast.error("Please choose a CSV file"); return; }
+    if (file.size > 2 * 1024 * 1024) { toast.error("CSV must be smaller than 2 MB"); return; }
+    const parsed = parseCsv(await file.text());
+    if (!parsed.length) { toast.error("No account rows found in this CSV"); return; }
+    if (parsed.length > 100) { toast.error("Import is limited to 100 accounts per batch"); return; }
+    const required = ["email", "smtp_host", "smtp_port", "smtp_security", "smtp_pass", "imap_host", "imap_port"];
+    const missing = required.filter((h) => !(h in parsed[0]));
+    if (missing.length) { toast.error("Missing CSV columns: " + missing.join(", ")); return; }
+    setRows(parsed); setFileName(file.name); setResults([]); setProgress(0);
+  };
+  const importRows = async () => {
+    setBusy(true); setResults([]); setProgress(0);
+    const completed: { email: string; ok: boolean; message: string }[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const email = (r.email || "").trim().toLowerCase();
+      try {
+        if (!email || !r.smtp_pass?.trim() || !r.smtp_host?.trim() || !r.imap_host?.trim()) throw new Error("Email, SMTP password, SMTP host and IMAP host are required");
+        const security = (r.smtp_security || "ssl").trim().toLowerCase();
+        if (!["ssl", "starttls", "none"].includes(security)) throw new Error("smtp_security must be ssl, starttls or none");
+        const payload: SenderIn = {
+          email, from_name: r.from_name || "", smtp_host: r.smtp_host.trim(), smtp_port: Number(r.smtp_port || 465),
+          smtp_security: security as SenderIn["smtp_security"], smtp_user: r.smtp_user?.trim() || email, smtp_pass: r.smtp_pass.trim(),
+          imap_host: r.imap_host.trim(), imap_port: Number(r.imap_port || 993), imap_user: r.imap_user?.trim() || r.smtp_user?.trim() || email,
+          imap_pass: r.imap_pass?.trim() || r.smtp_pass.trim(), daily_limit: Math.min(2000, Math.max(1, Number(r.daily_limit || 40))),
+          signatures: [],
+        };
+        if (!Number.isInteger(payload.smtp_port) || payload.smtp_port < 1 || payload.smtp_port > 65535) throw new Error("Invalid SMTP port");
+        if (!Number.isInteger(payload.imap_port) || payload.imap_port < 1 || payload.imap_port > 65535) throw new Error("Invalid IMAP port");
+        await apiPost<Sender>("/senders", payload);
+        completed.push({ email, ok: true, message: "Account added" });
+      } catch (e) {
+        completed.push({ email: email || `Row ${i + 2}`, ok: false, message: errMsg(e) });
+      }
+      setProgress(i + 1); setResults([...completed]);
+    }
+    setBusy(false);
+    const added = completed.filter((x) => x.ok).length;
+    if (added) onImported();
+    toast.success(`${added} of ${rows.length} sender accounts imported`);
+  };
+  const close = (v: boolean) => { if (!busy) { onOpenChange(v); if (!v) { setRows([]); setResults([]); setFileName(""); setProgress(0); } } };
+  return (
+    <Dialog open={open} onOpenChange={close}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl" data-testid="bulk-import-senders-dialog">
+        <DialogHeader>
+          <DialogTitle>Bulk import sender accounts</DialogTitle>
+          <DialogDescription>Upload a CSV containing each mailbox's SMTP sending and IMAP reply-sync settings. Up to 100 accounts per batch.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background p-3">
+            <div><p className="text-sm font-medium">CSV format</p><p className="text-xs text-muted-foreground">Download the template and fill one row per inbox.</p></div>
+            <Button type="button" variant="outline" size="sm" onClick={downloadTemplate} data-testid="download-sender-csv-template">Download CSV template</Button>
+          </div>
+          <input ref={inputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => loadFile(e.target.files?.[0])} data-testid="sender-csv-file-input" />
+          <Button type="button" variant="outline" className="w-full" onClick={() => inputRef.current?.click()} disabled={busy} data-testid="choose-sender-csv"><FileUp className="size-4" /> {fileName || "Choose CSV file"}</Button>
+          <p className="text-xs text-muted-foreground">Required columns: email, smtp_host, smtp_port, smtp_security, smtp_pass, imap_host, imap_port. Optional: from_name, smtp_user, imap_user, imap_pass, daily_limit. Leave imap_pass blank to reuse smtp_pass.</p>
+          {rows.length > 0 && <div className="rounded-lg border border-border p-3">
+            <div className="flex items-center justify-between"><p className="text-sm font-medium">{rows.length} accounts ready</p><span className="text-xs text-muted-foreground">{progress}/{rows.length} processed</span></div>
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full bg-cyan-500 transition-all" style={{ width: `${progress / rows.length * 100}%` }} /></div>
+            <div className="mt-3 max-h-48 space-y-1 overflow-y-auto">
+              {rows.slice(0, 8).map((r, i) => <p key={i} className="truncate font-mono text-xs text-muted-foreground">{r.email || `Row ${i + 2}`}</p>)}
+              {rows.length > 8 && <p className="text-xs text-muted-foreground">and {rows.length - 8} more…</p>}
+            </div>
+          </div>}
+          {results.length > 0 && <div className="max-h-56 space-y-2 overflow-y-auto rounded-lg border border-border p-3">
+            <p className="text-sm font-semibold">Import results · {results.filter((x) => x.ok).length} added · {results.filter((x) => !x.ok).length} failed</p>
+            {results.map((r, i) => <div key={i} className="flex items-start gap-2 text-xs"><span className={r.ok ? "text-emerald-400" : "text-red-400"}>{r.ok ? "✓" : "✕"}</span><div className="min-w-0"><p className="truncate font-mono">{r.email}</p><p className="text-muted-foreground">{r.message}</p></div></div>)}
+          </div>}
+          <p className="text-xs text-muted-foreground">Passwords are sent to your backend over HTTPS and encrypted before being stored. The import adds accounts; it does not send email or automatically test credentials. Test each imported inbox before assigning it to a live campaign.</p>
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => close(false)} disabled={busy}>{results.length ? "Close" : "Cancel"}</Button>
+          <Button type="button" onClick={importRows} disabled={busy || rows.length === 0 || results.length === rows.length} data-testid="import-sender-accounts-button">
+            {busy && <Loader2 className="size-4 animate-spin" />} Import {rows.length || ""} accounts
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 // Sending health visuals ---------------------------------------------------
 function healthTone(score: number): { color: string; dot: string; label: string } {
@@ -309,6 +433,7 @@ export default function SenderAccounts() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const [open, setOpenRaw] = useState(params.get("connect") === "1");
+  const [bulkImportOpen, setBulkImportOpen] = useState(false);
   useEffect(() => { if (params.get("connect") === "1") setOpenRaw(true); }, [params]);
   const setOpen = (v: boolean) => { setOpenRaw(v); if (!v && params.get("connect")) setParams({}); };
   const [testRes, setTestRes] = useState<{ id: string; r: ConnectionTest } | null>(null);
@@ -371,7 +496,7 @@ export default function SenderAccounts() {
       <PageHeader
         title="Sender Accounts"
         subtitle="The inboxes your campaigns send from and sync replies into."
-        actions={<div className="flex flex-wrap gap-2">{selectedIds.length > 0 && <Button variant="outline" onClick={() => { setBulkDailyLimit(list.find((s) => selectedIds.includes(s.id))?.daily_limit ?? 40); setBulkEditOpen(true); }} data-testid="bulk-edit-senders-button"><SlidersHorizontal className="size-4" /> Edit {selectedIds.length} selected</Button>}<Button onClick={() => setOpen(true)} data-testid="add-sender-button"><Plus className="size-4" /> Connect inbox</Button></div>}
+        actions={<div className="flex flex-wrap gap-2">{selectedIds.length > 0 && <Button variant="outline" onClick={() => { setBulkDailyLimit(list.find((s) => selectedIds.includes(s.id))?.daily_limit ?? 40); setBulkEditOpen(true); }} data-testid="bulk-edit-senders-button"><SlidersHorizontal className="size-4" /> Edit {selectedIds.length} selected</Button>}<Button variant="outline" onClick={() => setBulkImportOpen(true)} data-testid="bulk-import-senders-button"><FileUp className="size-4" /> Bulk import</Button><Button onClick={() => setOpen(true)} data-testid="add-sender-button"><Plus className="size-4" /> Connect inbox</Button></div>}
       />
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard testId="senders-kpi-total" label="Connected inboxes" value={fmt(list.length)} icon={Server} />
@@ -533,6 +658,7 @@ export default function SenderAccounts() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <BulkImportDialog open={bulkImportOpen} onOpenChange={setBulkImportOpen} onImported={inv} />
       <AddSenderDialog open={open} onOpenChange={setOpen} />
       <EditLimitsDialog sender={editing} onClose={() => setEditing(null)} />
     </AppShell>
