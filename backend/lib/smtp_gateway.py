@@ -9,6 +9,8 @@ from urllib.parse import urljoin
 
 import requests
 
+from lib.google_gmail import decrypt_sender_password
+
 TIMEOUT = 25
 
 
@@ -44,7 +46,7 @@ def _post(path: str, payload: dict) -> dict:
 
 def test_connection(sender: dict) -> dict:
     email = str(sender.get("smtp_user") or sender.get("email") or "").strip().lower()
-    password = str(sender.get("smtp_pass") or "")
+    password = str(sender.get("smtp_pass") or "") or (decrypt_sender_password(sender["smtp_pass_enc"]) if sender.get("smtp_pass_enc") else "")
     if not email or not password:
         raise RuntimeError("Gmail address and App Password are required for SMTP")
     return _post("/v1/test", {"email": email, "app_password": password})
