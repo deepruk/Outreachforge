@@ -178,8 +178,6 @@ async function handleSend(body: SendBody): Promise<Response> {
     await session.command("DATA", [354]);
     await session.write(dotStuff(raw));
     const accepted = await session.response([250]);
-    // The message is accepted once Gmail returns 250 after DATA. A later QUIT
-    // failure must not turn a confirmed delivery into a retryable send failure.
     try { await session.command("QUIT", [221]); } catch { /* acceptance is already confirmed */ }
     return json({ ok: true, accepted: true, message_id: body.message_id || "", smtp_response: accepted.slice(0, 200) });
   } catch (error) {
@@ -192,7 +190,11 @@ async function handleSend(body: SendBody): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === "GET" && new URL(request.url).pathname === "/health") {
-      return json({ ok: true, service: "rohenceflow-gmail-smtp-gateway" });
+      return json({
+        ok: true,
+        service: "rohenceflow-gmail-smtp-gateway",
+        gateway_token_configured: Boolean(env.GATEWAY_TOKEN),
+      });
     }
     if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
     if (!env.GATEWAY_TOKEN) return json({ error: "Gateway is not configured" }, 503);
