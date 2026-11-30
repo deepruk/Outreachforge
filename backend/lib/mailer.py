@@ -160,7 +160,7 @@ def send_email(sender: dict, to: str, subject: str, html_body: str, text_body: s
         msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
     if sender.get("auth_type") == "google_oauth":
         return google_gmail.send_message(sender, msg)
-    if os.environ.get("SMTP_GATEWAY_URL", "").strip():
+    if os.environ.get("SMTP_GATEWAY_URL", "").strip() and sender.get("smtp_host") == "smtp.gmail.com":
         from lib import smtp_gateway
         return smtp_gateway.send_message(sender, to, msg)
     s = _smtp(sender)
@@ -182,7 +182,7 @@ def test_connection(cfg: dict) -> dict:
             message = str(e)[:300]
             return {"smtp_ok": False, "smtp_error": message, "imap_ok": False, "imap_error": message}
     res = {"smtp_ok": False, "smtp_error": "", "imap_ok": False, "imap_error": ""}
-    if os.environ.get("SMTP_GATEWAY_URL", "").strip():
+    if os.environ.get("SMTP_GATEWAY_URL", "").strip() and cfg.get("smtp_host") == "smtp.gmail.com":
         try:
             from lib import smtp_gateway
             smtp_gateway.test_connection(cfg)
