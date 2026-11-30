@@ -112,7 +112,8 @@ class SmtpSession {
 }
 
 async function openSession(email: string, password: string): Promise<SmtpSession> {
-  if (!validEmail(email) || typeof password !== "string" || password.length < 8 || password.length > 128) {
+  const normalizedPassword = typeof password === "string" ? password.replace(/\s/g, "") : "";
+  if (!validEmail(email) || normalizedPassword.length < 8 || normalizedPassword.length > 128) {
     throw new Error("Invalid Gmail credentials");
   }
   const socket = connect(
@@ -126,7 +127,7 @@ async function openSession(email: string, password: string): Promise<SmtpSession
     await session.command("EHLO rohenceflow.com", [250]);
     await session.command("AUTH LOGIN", [334]);
     await session.command(encodeBase64(email), [334]);
-    await session.command(encodeBase64(password), [235]);
+    await session.command(encodeBase64(normalizedPassword), [235]);
     return session;
   } catch (error) {
     await session.close();
