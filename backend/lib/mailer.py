@@ -152,6 +152,9 @@ def send_email(sender: dict, to: str, subject: str, html_body: str, text_body: s
         msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
     if sender.get("auth_type") == "google_oauth":
         return google_gmail.send_message(sender, msg)
+    if os.environ.get("SMTP_GATEWAY_URL", "").strip():
+        from lib import smtp_gateway
+        return smtp_gateway.send_message(sender, to, msg)
     s = _smtp(sender)
     try:
         s.sendmail(sender["email"], [to], msg.as_string())
@@ -171,12 +174,20 @@ def test_connection(cfg: dict) -> dict:
             message = str(e)[:300]
             return {"smtp_ok": False, "smtp_error": message, "imap_ok": False, "imap_error": message}
     res = {"smtp_ok": False, "smtp_error": "", "imap_ok": False, "imap_error": ""}
-    try:
-        s = _smtp(cfg)
-        s.quit()
-        res["smtp_ok"] = True
-    except Exception as e:
-        res["smtp_error"] = str(e)[:300]
+    if os.environ.get("SMTP_GATEWAY_URL", "").strip():
+        try:
+            from lib import smtp_gateway
+            smtp_gateway.test_connection(cfg)
+            res["smtp_ok"] = True
+        except Exception as e:
+            res["smtp_error"] = str(e)[:300]
+    else:
+        try:
+            s = _smtp(cfg)
+            s.quit()
+            res["smtp_ok"] = True
+        except Exception as e:
+            res["smtp_error"] = str(e)[:300]
     if cfg.get("imap_host"):
         try:
             m = imaplib.IMAP4_SSL(cfg["imap_host"], int(cfg.get("imap_port") or 993), timeout=TIMEOUT)
