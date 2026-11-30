@@ -1,11 +1,9 @@
 """HTTPS client for the external Gmail SMTP gateway.
 
-The Render backend calls this over HTTPS so Gmail SMTP TCP traffic originates
-from the gateway rather than the Render Free web service.
+Render calls this over HTTPS; the gateway opens the outbound Gmail SMTP socket.
 """
 import base64
 import os
-from urllib.parse import urljoin
 
 import requests
 
@@ -20,6 +18,12 @@ def _config() -> tuple[str, str]:
     if not base or not token:
         raise RuntimeError("Gmail SMTP gateway is not configured (SMTP_GATEWAY_URL / SMTP_GATEWAY_TOKEN)")
     return base, token
+
+
+def _password(sender: dict) -> str:
+    if sender.get("smtp_pass_enc"):
+        return decrypt_sender_password(sender["smtp_pass_enc"])
+    return str(sender.get("smtp_pass") or "")
 
 
 def _post(path: str, payload: dict) -> dict:
@@ -38,7 +42,6 @@ def _post(path: str, payload: dict) -> dict:
     except ValueError:
         data = {}
     if response.status_code >= 400 or not data.get("ok"):
-        # The gateway response contains SMTP diagnostics, never credentials.
         message = str(data.get("error") or f"SMTP gateway returned HTTP {response.status_code}")
         raise RuntimeError(message[:300])
     return data
@@ -46,7 +49,7 @@ def _post(path: str, payload: dict) -> dict:
 
 def test_connection(sender: dict) -> dict:
     email = str(sender.get("smtp_user") or sender.get("email") or "").strip().lower()
-    password = str(sender.get("smtp_pass") or "") or (decrypt_sender_password(sender["smtp_pass_enc"]) if sender.get("smtp_pass_enc") else "")
+    password = _password(sender)
     if not email or not password:
         raise RuntimeError("Gmail address and App Password are required for SMTP")
     return _post("/v1/test", {"email": email, "app_password": password})
@@ -54,15 +57,16 @@ def test_connection(sender: dict) -> dict:
 
 def send_message(sender: dict, recipient: str, message) -> str:
     email = str(sender.get("smtp_user") or sender.get("email") or "").strip().lower()
-    password = str(sender.get("smtp_pass") or "")
+    password = _password(sender)
     if not email or not password:
         raise RuntimeError("Gmail address and App Password are required for SMTP")
     message_id = str(message.get("Message-ID") or "").strip()
+    raw = message.as_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
     payload = {
         "email": email,
         "app_password": password,
         "to": recipient,
-        "raw_message_b64": base64.b64encode(\n            message.as_bytes().replace(b"\\r\\n", b"\\n").replace(b"\\n", b"\\r\\n")\n        ).decode("ascii"),
+        "raw_message_b64": base64.b64encode(raw).decode("ascii"),
         "message_id": message_id,
     }
     result = _post("/v1/send", payload)
