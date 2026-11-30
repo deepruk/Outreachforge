@@ -199,7 +199,7 @@ def test_connection(cfg: dict) -> dict:
     if cfg.get("imap_host"):
         try:
             m = imaplib.IMAP4_SSL(cfg["imap_host"], int(cfg.get("imap_port") or 993), timeout=TIMEOUT)
-            m.login(cfg.get("imap_user") or cfg["smtp_user"], cfg.get("imap_pass") or cfg["smtp_pass"])
+            m.login(cfg.get("imap_user") or cfg["smtp_user"], _sender_password(cfg, "imap") or _sender_password(cfg, "smtp"))
             m.logout()
             res["imap_ok"] = True
         except Exception as e:
