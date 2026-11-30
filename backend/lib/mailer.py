@@ -23,6 +23,13 @@ DEFAULTS = {"first_name": "there", "company": "your company"}
 VAR_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*(?:\|([^}]*))?\}\}")
 
 
+def _sender_password(sender: dict, kind: str) -> str:
+    encrypted = sender.get(f"{kind}_pass_enc")
+    if encrypted:
+        return google_gmail.decrypt_sender_password(encrypted)
+    return str(sender.get(f"{kind}_pass") or "")
+
+
 def render_vars(text: str, lead: dict, extra: dict | None = None) -> str:
     """{{key}} or {{key|fallback}} — key is a standard lead field, a CSV custom column, or an extra (unsubscribe_link)."""
     values = {k: str(v) for k, v in (lead.get("custom") or {}).items()}
@@ -123,7 +130,7 @@ def _smtp(sender: dict) -> smtplib.SMTP:
         if sec == "starttls":
             s.starttls(context=ssl.create_default_context())
             s.ehlo()
-    s.login(sender["smtp_user"], sender["smtp_pass"])
+    s.login(sender["smtp_user"], _sender_password(sender, "smtp"))
     return s
 
 
@@ -247,7 +254,8 @@ def fetch_new(sender: dict, last_uid: int) -> tuple[list[dict], int]:
     out: list[dict] = []
     max_uid = last_uid
     try:
-        m.login(sender.get("imap_user") or sender["smtp_user"], sender.get("imap_pass") or sender["smtp_pass"])
+        m.login(sender.get("imap_user") or sender["smtp_user"],
+                _sender_password(sender, "imap") or _sender_password(sender, "smtp"))
         m.select("INBOX", readonly=True)
         if last_uid > 0:
             typ, data = m.uid("search", None, f"UID {last_uid + 1}:*")
