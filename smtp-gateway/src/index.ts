@@ -209,6 +209,7 @@ export default {
     } catch {
       return json({ error: "Invalid JSON body" }, 400);
     }
+    if (!body || typeof body !== "object") return json({ error: "Invalid request body" }, 400);
     if (!validEmail(body.email) || typeof body.app_password !== "string") {
       return json({ error: "Valid Gmail email and App Password are required" }, 400);
     }
