@@ -619,7 +619,7 @@ async def run_forever() -> None:
     while True:
         try:
             await send_tick()
-            if i % 40 == 0:  # Reply sync immediately on startup, then approximately every 20 minutes
+            if i % 4 == 0:  # Reply sync immediately on startup, then approximately every 2 minutes
                 await sync_tick()
         except Exception:  # noqa: BLE001
             log.exception("engine tick failed")
