@@ -9,6 +9,7 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lib import mailer
+from lib.slack import send_hot_reply_notification
 from lib.db import db
 from lib.util import new_id, now, start_of_today
 
@@ -438,6 +439,13 @@ async def record_reply(user_id: str, lead: dict, sender_id: str, subject: str, b
     })
     # Create an in-app notification for every new inbound reply, not only hot leads.
     await notify_hot_reply(user_id, tid, label or "new_reply", contact_name, lead.get("company", ""), snippet, lead["campaign_id"])
+    if label in HOT_LABELS:
+        campaign = await db.campaigns.find_one({"id": lead["campaign_id"], "user_id": user_id}, {"_id": 0, "name": 1}) or {}
+        await send_hot_reply_notification(
+            label=label, thread_id=tid, contact_name=contact_name,
+            contact_email=from_email, company=lead.get("company", ""),
+            campaign_name=campaign.get("name", ""), subject=subject, body=body, received_at=at,
+        )
     # Every inbound reply counts in campaign analytics, including out-of-office
     # and unclassified replies. Mark all prior campaign messages for this address.
     lead_ids = await db.leads.distinct("id", {"user_id": user_id, "email": lead_email})
