@@ -113,15 +113,18 @@ async def reply(tid: str, body: ReplyIn, user: dict = Depends(current_user)):
         raise HTTPException(status_code=400, detail="The sender account for this conversation was removed")
     last_in = await db.thread_messages.find({"thread_id": tid, "direction": "in"}, {"_id": 0}).sort("at", -1).to_list(1)
     subject = t["subject"] if t["subject"].lower().startswith("re:") else f"Re: {t['subject']}"
-    html = mailer.build_html(body.body, new_id(), base_url(), False, False)
+    tracking_id = new_id()
+    html = mailer.build_html(body.body, tracking_id, base_url(), body.track_opens, False)
     try:
         mid = await deliver(sender, t["contact_email"], subject, html, body.body,
                             last_in[0].get("message_id") if last_in else None)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Could not send: {str(e)[:200]}")
-    msg = {"id": new_id(), "user_id": user["id"], "thread_id": tid, "direction": "out",
+    msg = {"id": tracking_id, "user_id": user["id"], "thread_id": tid, "direction": "out",
            "from_email": sender["email"], "to_email": t["contact_email"], "subject": subject,
-           "body": body.body, "at": now(), "message_id": mid, "kind": "manual"}
+           "body": body.body, "at": now(), "message_id": mid, "kind": "manual",
+           "opened_at": None, "open_count": 0, "last_opened_at": None,
+           "tracking_enabled": body.track_opens}
     await db.thread_messages.insert_one(msg)
     await db.threads.update_one({"id": tid}, {"$set": {"last_at": msg["at"], "snippet": "You: " + " ".join(body.body.split())[:150]}})
     return ThreadMessage(**{k: v for k, v in msg.items() if k in ThreadMessage.model_fields})
