@@ -302,6 +302,10 @@ export interface ThreadMessage {
   body: string;
   at: string;
   kind: "campaign" | "reply" | "manual";
+  opened_at?: string | null;
+  open_count?: number;
+  last_opened_at?: string | null;
+  tracking_enabled?: boolean;
 }
 
 export interface ThreadDetail {
