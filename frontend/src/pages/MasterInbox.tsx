@@ -33,6 +33,9 @@ function Message({ m }: { m: ThreadMessage }) {
           <span className="font-mono text-foreground/75">{m.from_email}</span>
           {m.kind === "campaign" && <Pill cls="border-border bg-secondary text-muted-foreground">Campaign email</Pill>}
           {m.kind === "manual" && <Pill cls="border-blue-500/30 bg-blue-500/10 text-blue-300">Your reply</Pill>}
+          {m.kind === "manual" && m.opened_at && <Pill cls="border-emerald-500/30 bg-emerald-500/10 text-emerald-300">Opened · {m.open_count ?? 1}</Pill>}
+          {m.kind === "manual" && !m.opened_at && m.tracking_enabled && <Pill cls="border-border bg-secondary text-muted-foreground">Tracking · no open yet</Pill>}
+          {m.kind === "manual" && !m.tracking_enabled && <Pill cls="border-border bg-secondary text-muted-foreground">Open tracking off</Pill>}
           <span>· {new Date(m.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
         </div>
         <p className="mb-1 text-xs font-medium text-muted-foreground">{m.subject}</p>
@@ -49,6 +52,7 @@ export default function MasterInbox() {
   const [folder, setFolder] = useState<keyof InboxCounts>("all");
   const [q, setQ] = useState("");
   const [reply, setReply] = useState("");
+  const [trackReplyOpens, setTrackReplyOpens] = useState(false);
   const counts = useQuery({ queryKey: ["inbox-counts"], queryFn: () => apiGet<InboxCounts>("/inbox/counts") });
   const threads = useQuery({
     queryKey: ["threads", folder, q],
@@ -79,7 +83,7 @@ export default function MasterInbox() {
     onSuccess: () => { invalidate(); setParams({}); },
   });
   const send = useMutation({
-    mutationFn: () => apiPost<ThreadMessage>(`/inbox/threads/${selected}/reply`, { body: reply }),
+    mutationFn: () => apiPost<ThreadMessage>(`/inbox/threads/${selected}/reply`, { body: reply, track_opens: trackReplyOpens }),
     onSuccess: () => { setReply(""); qc.invalidateQueries({ queryKey: ["thread", selected] }); invalidate(); toast.success("Reply sent"); },
     onError: (e) => toast.error(errMsg(e)),
   });
@@ -214,8 +218,14 @@ export default function MasterInbox() {
                   className="resize-none bg-background"
                   data-testid="reply-textarea"
                 />
-                <div className="mt-2 flex items-center justify-between">
-                  <span className="text-[11px] text-muted-foreground/70">Ctrl/⌘ + Enter to send · sends from {d.thread.sender_email}</span>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[11px] text-muted-foreground/70">Ctrl/⌘ + Enter to send · sends from {d.thread.sender_email}</span>
+                    <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+                      <input type="checkbox" checked={trackReplyOpens} onChange={(e) => setTrackReplyOpens(e.target.checked)} className="accent-blue-500" data-testid="reply-open-tracking-toggle" />
+                      Track email opens (optional)
+                    </label>
+                  </div>
                   <Button type="submit" size="sm" disabled={!reply.trim() || send.isPending} data-testid="reply-send-button">
                     {send.isPending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} Send reply
                   </Button>
