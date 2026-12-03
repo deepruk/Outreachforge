@@ -30,7 +30,7 @@ const connectors: Connector[] = [
   { id: "clay", name: "Clay", category: "Enrichment", description: "Enrich and automate prospect research", comingSoon: true },
   { id: "salesforce", name: "Salesforce", category: "CRM", description: "Connect your sales CRM", comingSoon: true },
   { id: "pipedrive", name: "Pipedrive", category: "CRM", description: "Sync leads and sales activities", comingSoon: true },
-  { id: "slack", name: "Slack", category: "Communication", description: "Get outreach notifications", comingSoon: true },
+  { id: "slack", name: "Slack", category: "Communication", description: "Get notified in #interested-leads when a reply is classified as Interested or Meeting booked", docs: "https://api.slack.com/messaging/webhooks" },
   { id: "zapier", name: "Zapier", category: "Automation", description: "Connect workflows across your tools", comingSoon: true },
   { id: "make", name: "Make", category: "Automation", description: "Build visual workflow automations", comingSoon: true },
   { id: "n8n", name: "n8n", category: "Automation", description: "Connect custom workflow automations", comingSoon: true },
@@ -47,6 +47,12 @@ export default function IntegrationsPanel() {
   const [search, setSearch] = useState("");
   const [selectedProvider, setSelectedProvider] = useState<Provider | null>(null);
   const connected = useQuery({ queryKey: ["integrations"], queryFn: () => apiGet<Integration[]>("/integrations") });
+  const slackStatus = useQuery({ queryKey: ["slack-status"], queryFn: () => apiGet<{ configured: boolean; channel: string | null }>("/integrations/slack/status") });
+  const slackTest = useMutation({
+    mutationFn: () => apiPost<{ ok: boolean; message: string }>("/integrations/slack/test"),
+    onSuccess: (result) => toast.success(result.message),
+    onError: (e) => toast.error(errMsg(e, "Slack test failed")),
+  });
   const connect = useMutation({
     mutationFn: (provider: Provider) => apiPost<Integration>("/integrations", { provider, api_key: keys[provider]?.trim() }),
     onSuccess: async (_, provider) => { setKeys((old) => ({ ...old, [provider]: "" })); setSelectedProvider(null); await qc.invalidateQueries({ queryKey: ["integrations"] }); toast.success("Connector connected"); },
@@ -78,13 +84,13 @@ export default function IntegrationsPanel() {
     onError: (e) => toast.error(errMsg(e, "Could not disconnect this tool")),
   });
   const byProvider = new Map((connected.data ?? []).map((item) => [item.provider, item]));
-  const configuredCount = connectors.filter((c) => c.provider && byProvider.has(c.provider)).length;
+  const configuredCount = connectors.filter((c) => c.id === "slack" ? !!slackStatus.data?.configured : !!c.provider && byProvider.has(c.provider)).length;
   const filtered = useMemo(() => connectors.filter((c) => {
-    const isConfigured = !!c.provider && byProvider.has(c.provider);
+    const isConfigured = c.id === "slack" ? !!slackStatus.data?.configured : !!c.provider && byProvider.has(c.provider);
     const matchesFilter = filter === "all" || (filter === "configured" ? isConfigured : !isConfigured);
     const q = search.trim().toLowerCase();
     return matchesFilter && (!q || [c.name, c.category, c.description].some((v) => v.toLowerCase().includes(q)));
-  }), [filter, search, connected.data]);
+  }), [filter, search, connected.data, slackStatus.data]);
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -112,6 +118,7 @@ export default function IntegrationsPanel() {
                 <p className="mt-2 min-h-10 text-sm leading-relaxed text-muted-foreground">{connector.description}</p>
                 <div className="mt-3">
                   {connector.comingSoon ? <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/60 px-2 py-1 text-[10px] font-medium uppercase text-muted-foreground"><Clock3 className="size-3" /> Coming soon</span>
+                    : connector.id === "slack" ? slackStatus.data?.configured ? <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[10px] font-medium uppercase text-emerald-500"><Check className="size-3" /> Connected</span> : <span className="rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-[10px] font-medium uppercase text-amber-600">Webhook not configured</span>
                     : item ? <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[10px] font-medium uppercase text-emerald-500"><Check className="size-3" /> Connected</span>
                     : <span className="rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-[10px] font-medium uppercase text-amber-600">Not connected</span>}
                 </div>
@@ -120,6 +127,7 @@ export default function IntegrationsPanel() {
               </div>
               <div className="flex min-h-14 items-center justify-end gap-2 border-t border-border bg-secondary/30 px-4 py-2">
                 {connector.comingSoon ? <Button size="sm" variant="outline" disabled><Clock3 className="size-3.5" /> Coming soon</Button>
+                  : connector.id === "slack" ? <Button size="sm" variant="outline" disabled={!slackStatus.data?.configured || slackTest.isPending} onClick={() => slackTest.mutate()}>{slackTest.isPending ? "Testing..." : "Test connection"}</Button>
                   : item ? <><Button size="sm" variant="outline" disabled={connector.provider === "google_sheets" ? sheetExport.isPending : connector.provider === "hubspot" ? hubspotSync.isPending : connector.provider === "calendly" ? calendlyLoad.isPending : test.isPending} onClick={() => { if (connector.provider === "google_sheets") { const id = window.prompt("Paste the Google Spreadsheet ID (from its URL):"); if (id?.trim()) sheetExport.mutate(id.trim()); } else if (connector.provider === "hubspot") hubspotSync.mutate(); else if (connector.provider === "calendly") calendlyLoad.mutate(); else test.mutate(connector.provider!); }}>{connector.provider === "google_sheets" ? "Export leads" : connector.provider === "hubspot" ? "Sync contacts" : connector.provider === "calendly" ? "Load meetings" : "Test"}</Button><Button size="sm" variant="ghost" disabled={disconnect.isPending} onClick={() => { if (window.confirm(`Disconnect ${connector.name}?`)) disconnect.mutate(connector.provider!); }}><Unplug className="size-3.5" /> Disconnect</Button></>
                   : connector.oauth ? <Button size="sm" onClick={() => { window.location.href = `/api/integrations/${connector.provider}/oauth/start`; }}><Link2 className="size-3.5" /> Connect</Button>
                   : <Button size="sm" onClick={() => setSelectedProvider(connector.provider!)}><Link2 className="size-3.5" /> Connect</Button>}
