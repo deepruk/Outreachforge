@@ -319,6 +319,10 @@ class ThreadMessage(BaseModel):
     body: str
     at: datetime
     kind: Literal["campaign", "reply", "manual"] = "reply"
+    opened_at: Optional[datetime] = None
+    open_count: int = 0
+    last_opened_at: Optional[datetime] = None
+    tracking_enabled: bool = False
 
 
 class ThreadDetail(BaseModel):
@@ -333,6 +337,7 @@ class ThreadUpdate(BaseModel):
 
 class ReplyIn(BaseModel):
     body: str = Field(min_length=1, max_length=20000)
+    track_opens: bool = False
 
 
 class InboxCounts(BaseModel):
