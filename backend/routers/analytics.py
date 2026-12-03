@@ -54,16 +54,27 @@ async def track_open(mid: str, request: Request):
     m = await db.messages.find_one(
         {"id": mid}, {"_id": 0, "lead_id": 1, "campaign_id": 1}
     )
+    collection = db.messages
+    is_manual = False
+    if m is None:
+        thread_messages = getattr(db, "thread_messages", None)
+        if thread_messages is not None:
+            m = await thread_messages.find_one({"id": mid}, {"_id": 0, "tracking_enabled": 1})
+            if m is not None and m.get("tracking_enabled"):
+                collection = thread_messages
+                is_manual = True
+            else:
+                m = None
     if m is not None:
         at = now()
-        first = await db.messages.update_one(
+        first = await collection.update_one(
             {"id": mid, "$or": [{"opened_at": {"$exists": False}}, {"opened_at": None}]},
             {"$set": {"opened_at": at}},
         )
-        await db.messages.update_one(
+        await collection.update_one(
             {"id": mid}, {"$inc": {"open_count": 1}, "$set": {"last_opened_at": at}}
         )
-        if first.modified_count == 1:
+        if first.modified_count == 1 and not is_manual:
             await db.leads.update_one({"id": m["lead_id"]}, {"$set": {"opened_at": at}})
             await db.campaigns.update_one(
                 {"id": m["campaign_id"]}, {"$inc": {"total_opens": 1, "unique_opens": 1}}
