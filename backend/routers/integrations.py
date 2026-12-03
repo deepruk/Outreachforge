@@ -19,8 +19,24 @@ from pydantic import BaseModel, Field
 from lib.auth import current_user
 from lib.db import db
 from lib.util import new_id
+from lib.slack import send_slack_test_message, slack_is_configured
 
 router = APIRouter(prefix="/integrations", tags=["Integrations"])
+
+
+@router.get("/slack/status")
+async def slack_status(user: dict = Depends(current_user)):
+    """Report whether the backend Slack webhook is configured; never expose its value."""
+    return {"configured": slack_is_configured(), "channel": "#interested-leads" if slack_is_configured() else None}
+
+
+@router.post("/slack/test")
+async def slack_test(user: dict = Depends(current_user)):
+    """Send a test message to the configured Slack webhook."""
+    ok, message = await send_slack_test_message()
+    if not ok:
+        raise HTTPException(status_code=503, detail=message)
+    return {"ok": True, "message": message}
 log = logging.getLogger(__name__)
 Provider = Literal["apollo", "neverbounce", "zerobounce", "smartlead", "instantly", "google_sheets", "hubspot", "calendly"]
 
