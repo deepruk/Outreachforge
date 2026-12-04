@@ -32,6 +32,7 @@ export default function CRM() {
   const [extra, setExtra] = useState("");
   const [value, setValue] = useState("0");
   const [stageId, setStageId] = useState("new");
+  const [importFeedback, setImportFeedback] = useState<string | null>(null);
   const qc = useQueryClient();
   const metrics = useQuery({ queryKey: ["crm", "dashboard"], queryFn: () => apiGet<Metrics>("/crm/dashboard") });
   const settings = useQuery({ queryKey: ["crm", "settings"], queryFn: () => apiGet<CRMConfig>("/crm/settings") });
@@ -50,7 +51,15 @@ export default function CRM() {
   });
   const importLeads = useMutation({
     mutationFn: () => apiPost<{ imported: number }>("/crm/import-outreach-leads"),
-    onSuccess: () => { refresh(); qc.invalidateQueries({ queryKey: ["crm", "dashboard"] }); },
+    onMutate: () => setImportFeedback(null),
+    onSuccess: (result) => {
+      setImportFeedback(result.imported
+        ? "Imported " + result.imported + " outreach lead(s) into the Lead pipeline."
+        : "No new leads to import. Your existing outreach leads may already be in the CRM.");
+      refresh();
+      qc.invalidateQueries({ queryKey: ["crm", "dashboard"] });
+    },
+    onError: (error) => setImportFeedback(error instanceof Error ? "Import failed: " + error.message : "Import failed. Please try again."),
   });
   const move = useMutation({
     mutationFn: ({ id, next }: { id: string; next: string }) => apiPatch<RecordRow>(`/crm/${tab}/${id}`, { stage_id: next }),
@@ -78,6 +87,7 @@ export default function CRM() {
   const k = metrics.data;
   return <AppShell>
     <PageHeader eyebrow="Relationships & revenue" title="CRM" subtitle="Manage leads, accounts, opportunities and follow-ups without changing your outreach campaigns." actions={<><Button size="sm" variant="outline" onClick={() => importLeads.mutate()} disabled={importLeads.isPending}>{importLeads.isPending ? "Importing…" : "Import outreach leads"}</Button><Button size="sm" onClick={() => document.getElementById("crm-create-form")?.scrollIntoView({ behavior: "smooth" })}><Plus className="mr-1 size-4" />Add record</Button></>} />
+    {importFeedback && <div role="status" className="mb-4 rounded-md border border-border bg-muted/30 px-4 py-3 text-sm">{importFeedback}</div>}
     <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
       <StatCard testId="crm-contacts" label="Contacts" value={String(k?.contacts ?? "—")} icon={Users} />
       <StatCard testId="crm-leads" label="Leads" value={String(k?.leads ?? "—")} icon={Users} />
