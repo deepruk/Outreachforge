@@ -98,6 +98,16 @@ export default function MasterInbox() {
   });
   const list = threads.isError ? [] : threads.data ?? [];
   const d = detail.isError ? undefined : detail.data;
+  const crmContext = useQuery({
+    queryKey: ["crm", "inbox-context", selected],
+    queryFn: () => apiGet<{ contact: { id: string } | null; deals: { id: string }[]; tasks: { id: string }[] }>("/crm/inbox/" + selected + "/context"),
+    enabled: !!selected,
+  });
+  const addToCRM = useMutation({
+    mutationFn: () => apiPost("/crm/contacts", { name: d?.thread.contact_name || d?.thread.contact_email, email: d?.thread.contact_email, company_name: d?.thread.company || "", source: "master_inbox", source_thread_id: selected }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["crm"] }); toast.success("Contact added to CRM"); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
 
   return (
     <AppShell wide>
@@ -201,6 +211,10 @@ export default function MasterInbox() {
               </div>
               <div className="border-b border-border px-5 py-2 text-xs text-muted-foreground">
                 Campaign <span className="text-foreground/75">{d.thread.campaign_name}</span> · via <span className="font-mono text-foreground/75">{d.thread.sender_email}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3 border-b border-border bg-muted/20 px-5 py-2.5" data-testid="inbox-crm-context">
+                <div className="text-xs"><span className="font-semibold text-foreground">CRM</span><span className="ml-2 text-muted-foreground">{crmContext.data?.contact ? "Contact linked · " + crmContext.data.deals.length + " opportunities · " + crmContext.data.tasks.length + " tasks" : "Not yet in your CRM"}</span></div>
+                {crmContext.data?.contact ? <a href="/crm" className="text-xs font-medium text-primary hover:underline">Open CRM</a> : <Button size="xs" variant="outline" onClick={() => addToCRM.mutate()} disabled={addToCRM.isPending || crmContext.isLoading}>Add contact to CRM</Button>}
               </div>
               <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5 scroll-thin" data-testid="thread-messages">
                 {d.messages.map((m) => <Message key={m.id} m={m} />)}

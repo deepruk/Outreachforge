@@ -3,7 +3,7 @@ import { Link, NavLink, Navigate, useLocation, useNavigate } from "react-router-
 import { useQuery } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
 import {
-  Activity, BarChart3, BookOpen, ChevronDown, ChevronsUpDown, CornerDownLeft, Inbox, LayoutDashboard, LifeBuoy, LogOut,
+  Activity, BarChart3, BookOpen, BriefcaseBusiness, ChevronDown, ChevronsUpDown, CornerDownLeft, Inbox, LayoutDashboard, LifeBuoy, LogOut,
   Mail, Menu, Moon, Plus, PlugZap, Search, Send, Server, Settings as SettingsIcon, Sun, Upload, User as UserIcon, WandSparkles,
 } from "lucide-react";
 import { ApiError, apiGet } from "@/lib/api";
@@ -51,7 +51,7 @@ export function ThemeToggle({ className }: { className?: string }) {
 }
 
 const GROUPS = [
-  { title: "Overview", items: [{ to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, id: "dashboard" }] },
+  { title: "Overview", items: [{ to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, id: "dashboard" }, { to: "/crm", label: "CRM", icon: BriefcaseBusiness, id: "crm" }] },
   {
     title: "Outreach",
     items: [
