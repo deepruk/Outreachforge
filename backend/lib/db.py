@@ -28,6 +28,15 @@ INDEXES: dict[str, list[IndexModel]] = {
     "notifications": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created"), IndexModel([("id", ASCENDING)], name="id", unique=True)],
     "unsubscribes": [IndexModel([("user_id", ASCENDING), ("email", ASCENDING)], name="user_email", unique=True)],
     "thread_messages": [IndexModel([("thread_id", ASCENDING), ("at", ASCENDING)], name="thread_at"), IndexModel([("message_id", ASCENDING)], name="msgid")],
+    "crm_contacts": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("user_id", ASCENDING), ("email", ASCENDING)], name="user_email", unique=True), IndexModel([("user_id", ASCENDING), ("updated_at", DESCENDING)], name="user_updated")],
+    "crm_companies": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("user_id", ASCENDING), ("updated_at", DESCENDING)], name="user_updated")],
+    "crm_leads": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("user_id", ASCENDING), ("stage_id", ASCENDING), ("updated_at", DESCENDING)], name="user_stage_updated")],
+    "crm_deals": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("user_id", ASCENDING), ("stage_id", ASCENDING), ("updated_at", DESCENDING)], name="user_stage_updated")],
+    "crm_tasks": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("user_id", ASCENDING), ("due_at", ASCENDING)], name="user_due")],
+    "crm_notes": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("user_id", ASCENDING), ("updated_at", DESCENDING)], name="user_updated")],
+    "crm_activities": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created"), IndexModel([("user_id", ASCENDING), ("source_thread_id", ASCENDING), ("action", ASCENDING)], name="reply_activity")],
+    "crm_settings": [IndexModel([("user_id", ASCENDING)], name="user", unique=True)],
+    "crm_pipeline_settings": [IndexModel([("user_id", ASCENDING), ("pipeline", ASCENDING)], name="user_pipeline", unique=True)],
 }
 
 
