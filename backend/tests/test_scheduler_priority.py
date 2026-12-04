@@ -70,3 +70,18 @@ def test_100_percent_prioritizes_followups_even_when_new_queue_is_larger():
     ordered = prioritize_due_leads(followups + new_leads, 100)
     assert [lead["id"] for lead in ordered[:25]] == [f"f{i}" for i in range(25)]
     assert all((lead.get("current_step") or 0) > 0 for lead in ordered[:25])
+
+
+from lib.engine import bounce_suppression_required
+
+
+def test_bounced_lead_is_suppressed():
+    assert bounce_suppression_required({"status": "bounced"}) is True
+
+
+def test_bounced_message_suppresses_even_if_lead_status_is_stale():
+    assert bounce_suppression_required({"status": "in_progress"}, has_bounced_message=True) is True
+
+
+def test_unbounced_in_progress_lead_can_continue():
+    assert bounce_suppression_required({"status": "in_progress"}, has_bounced_message=False) is False
