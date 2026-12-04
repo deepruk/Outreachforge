@@ -11,8 +11,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from lib import mailer
 from lib.slack import send_hot_reply_notification
 from lib.db import db
-from lib.util import new_id, now
-from routers.crm import sync_inbound_reply_to_crm, start_of_today
+from lib.util import new_id, now, start_of_today
+from routers.crm import sync_inbound_reply_to_crm
 
 log = logging.getLogger("engine")
 OOO_RE = re.compile(r"out of (the )?office|automatic reply|auto(-| )?reply|on vacation|on leave", re.I)
