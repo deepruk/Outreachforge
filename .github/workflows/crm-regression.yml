@@ -36,5 +36,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -r backend/requirements.txt
       - run: python -m compileall -q backend
+      - run: python -c "import server"
+        working-directory: backend
       - run: pytest tests/test_crm.py -q
         working-directory: backend
