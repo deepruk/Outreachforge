@@ -19,3 +19,24 @@ def test_reply_sync_defaults_to_contact_and_activity_capture():
     assert settings.auto_create_contacts_from_replies is True
     assert settings.auto_log_email_activity is True
     assert settings.auto_create_tasks_for_positive_replies is False
+
+
+
+def test_outreach_reply_status_maps_to_expected_crm_stages():
+    from routers.crm import resolve_outreach_stage
+
+    stages = PIPELINES["leads"]
+    assert resolve_outreach_stage(stages, "replied", "interested")["id"] == "qualified"
+    assert resolve_outreach_stage(stages, "replied", "meeting_booked")["id"] == "qualified"
+    assert resolve_outreach_stage(stages, "replied", "not_interested")["id"] == "disqualified"
+    assert resolve_outreach_stage(stages, "replied", "out_of_office")["id"] == "nurture"
+    assert resolve_outreach_stage(stages, "in_progress")["id"] == "working"
+    assert resolve_outreach_stage(stages, "completed") is None
+
+
+def test_outreach_status_mapping_supports_custom_pipeline_names():
+    from routers.crm import resolve_outreach_stage
+
+    custom = [{"id": "prospecting", "name": "Prospecting", "kind": "open"},
+              {"id": "hot", "name": "Interested", "kind": "open"}]
+    assert resolve_outreach_stage(custom, "replied", "interested")["id"] == "hot"
