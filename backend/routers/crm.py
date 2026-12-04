@@ -1,5 +1,5 @@
 """User-scoped CRM API for Rohence Flow. CRM lifecycle is separate from outreach delivery state."""
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -52,6 +52,13 @@ class CRMSettings(BaseModel):
     auto_create_contacts_from_replies: bool = True
     auto_log_email_activity: bool = True
     auto_create_tasks_for_positive_replies: bool = False
+
+
+def parse_due_at(value):
+    if not value or isinstance(value, datetime):
+        return value
+    parsed = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
 
 
 async def activity(uid: str, entity_type: str, entity_id: str, action: str, details: dict | None = None):
@@ -162,6 +169,8 @@ async def create_record(resource: str, body: RecordBody, user: dict = Depends(cu
         data.update({"stage_id": stage["id"], "stage_name": stage["name"], "stage_kind": stage["kind"]})
     if resource == "tasks":
         data.setdefault("status", "open")
+        if "due_at" in data:
+            data["due_at"] = parse_due_at(data["due_at"])
     row = {"id": new_id(), "user_id": uid, **data, "created_at": now(), "updated_at": now()}
     await db[collection].insert_one(row)
     await activity(uid, resource[:-1] if resource.endswith("s") else resource, row["id"], "created", {"name": row.get("name") or row.get("title") or row.get("email")})
@@ -176,6 +185,8 @@ async def update_record(resource: str, rid: str, body: RecordBody, user: dict = 
         raise HTTPException(404, "Unknown CRM resource")
     current = await owned(collection, user["id"], rid)
     changes = body.model_dump(exclude_unset=True)
+    if resource == "tasks" and "due_at" in changes:
+        changes["due_at"] = parse_due_at(changes["due_at"])
     if resource in {"leads", "deals"} and "stage_id" in changes:
         pipeline = "leads" if resource == "leads" else "deals"
         stages = await get_pipeline(pipeline, user)
