@@ -223,6 +223,18 @@ def prioritize_due_leads(leads: list[dict], followup_priority: int) -> list[dict
     return ordered
 
 
+def bounce_suppression_required(lead: dict, has_bounced_message: bool = False) -> bool:
+    """A bounce on any step permanently suppresses the lead from this sequence."""
+    return lead.get("status") == "bounced" or has_bounced_message
+
+
+async def lead_has_bounced_message(lead_id: str) -> bool:
+    return bool(await db.messages.find_one(
+        {"lead_id": lead_id, "bounced": True},
+        {"_id": 0, "id": 1},
+    ))
+
+
 async def process_campaign(c: dict) -> None:
     n = now()
     if c.get("send_days") == []:
@@ -279,6 +291,14 @@ async def process_campaign(c: dict) -> None:
         if not fresh_lead:
             continue
         lead = fresh_lead
+        # Treat a bounce recorded on ANY earlier step as a hard sequence stop,
+        # even if an older/inconsistent lead status still says in_progress.
+        if bounce_suppression_required(lead, await lead_has_bounced_message(lead["id"])):
+            await db.leads.update_one(
+                {"id": lead["id"], "user_id": c["user_id"]},
+                {"$set": {"status": "bounced", "next_send_at": None}},
+            )
+            continue
         if not in_send_window(c, lead):
             continue
         avail = [s for s in senders if capacity.get(s["id"], 0) > 0 and sender_ready(s) and sender_started(c, s, lead)]
@@ -350,6 +370,14 @@ async def process_campaign(c: dict) -> None:
             {"_id": 0, "id": 1},
         )
         if not still_sendable:
+            continue
+        # Last-moment guard: a bounce may have been synced while this queue
+        # item was being prepared. Never send a follow-up after that event.
+        if await lead_has_bounced_message(lead["id"]):
+            await db.leads.update_one(
+                {"id": lead["id"], "user_id": c["user_id"]},
+                {"$set": {"status": "bounced", "next_send_at": None}},
+            )
             continue
         try:
             header_id = await deliver(sender, lead["email"], subject, html, body,
