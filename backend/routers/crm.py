@@ -260,7 +260,7 @@ async def inbox_context(thread_id: str, user: dict = Depends(current_user)):
     return {"thread": {"id": thread_id, "email": email, "name": thread.get("contact_name"), "company": thread.get("company")}, "contact": contact, "deals": deals, "tasks": tasks}
 
 
-async def sync_inbound_reply_to_crm(user_id: str, lead: dict, thread_id: str, subject: str, body: str, at):
+async def sync_inbound_reply_to_crm(user_id: str, lead: dict, thread_id: str, subject: str, body: str, at, message_id: str):
     """Idempotently link an inbound campaign reply to a CRM contact and activity."""
     settings = await db.crm_settings.find_one({"user_id": user_id}, {"_id": 0}) or CRMSettings().model_dump()
     email = (lead.get("email") or "").strip().lower()
@@ -277,11 +277,11 @@ async def sync_inbound_reply_to_crm(user_id: str, lead: dict, thread_id: str, su
         await db.crm_contacts.update_one({"user_id": user_id, "email": email}, {"$setOnInsert": contact}, upsert=True)
         contact = await db.crm_contacts.find_one({"user_id": user_id, "email": email}, {"_id": 0})
     if contact and settings.get("auto_log_email_activity", True):
-        exists = await db.crm_activities.find_one({"user_id": user_id, "source_thread_id": thread_id, "action": "email_reply_received"}, {"_id": 1})
+        exists = await db.crm_activities.find_one({"user_id": user_id, "source_message_id": message_id, "action": "email_reply_received"}, {"_id": 1})
         if not exists:
             await db.crm_activities.insert_one({
                 "id": new_id(), "user_id": user_id, "entity_type": "contact", "entity_id": contact["id"],
-                "action": "email_reply_received", "source_thread_id": thread_id,
+                "action": "email_reply_received", "source_thread_id": thread_id, "source_message_id": message_id,
                 "details": {"subject": subject, "snippet": " ".join((body or "").split())[:500]},
                 "created_at": at,
             })
