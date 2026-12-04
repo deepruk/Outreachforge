@@ -48,6 +48,10 @@ export default function CRM() {
     mutationFn: (data: Record<string, unknown>) => apiPost<RecordRow>(`/crm/${tab}`, data),
     onSuccess: () => { setName(""); setEmail(""); setCompany(""); setExtra(""); setValue("0"); refresh(); },
   });
+  const importLeads = useMutation({
+    mutationFn: () => apiPost<{ imported: number }>("/crm/import-outreach-leads"),
+    onSuccess: () => { refresh(); qc.invalidateQueries({ queryKey: ["crm", "dashboard"] }); },
+  });
   const move = useMutation({
     mutationFn: ({ id, next }: { id: string; next: string }) => apiPatch<RecordRow>(`/crm/${tab}/${id}`, { stage_id: next }),
     onSuccess: refresh,
@@ -73,7 +77,7 @@ export default function CRM() {
 
   const k = metrics.data;
   return <AppShell>
-    <PageHeader eyebrow="Relationships & revenue" title="CRM" subtitle="Manage leads, accounts, opportunities and follow-ups without changing your outreach campaigns." actions={<Button size="sm" onClick={() => document.getElementById("crm-create-form")?.scrollIntoView({ behavior: "smooth" })}><Plus className="mr-1 size-4" />Add record</Button>} />
+    <PageHeader eyebrow="Relationships & revenue" title="CRM" subtitle="Manage leads, accounts, opportunities and follow-ups without changing your outreach campaigns." actions={<><Button size="sm" variant="outline" onClick={() => importLeads.mutate()} disabled={importLeads.isPending}>{importLeads.isPending ? "Importing…" : "Import outreach leads"}</Button><Button size="sm" onClick={() => document.getElementById("crm-create-form")?.scrollIntoView({ behavior: "smooth" })}><Plus className="mr-1 size-4" />Add record</Button></>} />
     <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
       <StatCard testId="crm-contacts" label="Contacts" value={String(k?.contacts ?? "—")} icon={Users} />
       <StatCard testId="crm-leads" label="Leads" value={String(k?.leads ?? "—")} icon={Users} />
