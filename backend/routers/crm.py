@@ -38,6 +38,70 @@ PIPELINES = {
 }
 
 
+def resolve_outreach_stage(stages: list[dict], status: str | None, reply_label: str | None = None) -> dict | None:
+    """Map outreach state to a CRM stage; opens/clicks are not sales stages."""
+    by_id = {str(s.get("id", "")).lower(): s for s in stages}
+    by_name = {str(s.get("name", "")).strip().lower(): s for s in stages}
+    if reply_label in {"interested", "meeting_booked"}:
+        candidates = ("qualified", "interested", "meeting booked", "working")
+    elif reply_label in {"not_interested", "wrong_person"} or status in {"bounced", "unsubscribed"}:
+        candidates = ("disqualified", "not interested", "wrong person")
+    elif reply_label == "out_of_office":
+        candidates = ("nurture", "working")
+    elif reply_label:
+        candidates = ("working", "new")
+    elif status == "in_progress":
+        candidates = ("working",)
+    elif status == "pending":
+        candidates = ("new",)
+    else:
+        return None  # A completed email sequence is not a sales outcome.
+    for candidate in candidates:
+        if candidate in by_id:
+            return by_id[candidate]
+        if candidate in by_name:
+            return by_name[candidate]
+    return None
+
+
+async def sync_outreach_lead_to_crm(user_id: str, lead: dict, reply_label: str | None = None, at=None):
+    """Sync linked outreach state while preserving CRM stages manually changed by the user."""
+    source_id = lead.get("id")
+    if not source_id:
+        return
+    crm_lead = await db.crm_leads.find_one(
+        {"user_id": user_id, "source": "outreach_campaign", "source_lead_id": source_id},
+        {"_id": 0},
+    )
+    if not crm_lead:
+        return
+    stages = await get_pipeline("leads", {"id": user_id})
+    timestamp = at or now()
+    changes = {
+        "outreach_status": lead.get("status"),
+        "outreach_reply_label": reply_label or crm_lead.get("outreach_reply_label"),
+        "outreach_synced_at": timestamp,
+        "updated_at": timestamp,
+    }
+    stage_source = crm_lead.get("stage_source")
+    # Legacy imports had no marker; preserve a non-default stage as user-managed.
+    if stage_source is None and stages and crm_lead.get("stage_id") != stages[0].get("id"):
+        stage_source = "manual"
+        changes["stage_source"] = "manual"
+    if stage_source != "manual":
+        stage = resolve_outreach_stage(stages, lead.get("status"), reply_label)
+        if stage:
+            changes.update({
+                "stage_id": stage["id"], "stage_name": stage["name"],
+                "stage_kind": stage.get("kind", "open"), "stage_source": "outreach_sync",
+            })
+    await db.crm_leads.update_one({"id": crm_lead["id"], "user_id": user_id}, {"$set": changes})
+    if reply_label:
+        await activity(user_id, "lead", crm_lead["id"], "outreach_reply_classified", {
+            "label": reply_label, "stage": changes.get("stage_name", crm_lead.get("stage_name")),
+        })
+
+
 class RecordBody(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -168,7 +232,7 @@ async def import_outreach_leads(campaign_id: str | None = None, user: dict = Dep
             "source": "outreach_campaign", "source_lead_id": lead["id"],
             "campaign_id": lead.get("campaign_id"), "outreach_status": lead.get("status"),
             "stage_id": stages[0]["id"], "stage_name": stages[0]["name"], "stage_kind": stages[0]["kind"],
-            "created_at": now(), "updated_at": now(),
+            "stage_source": "outreach_sync", "created_at": now(), "updated_at": now(),
         }
         result = await db.crm_leads.update_one(
             {"user_id": uid, "source_lead_id": lead["id"]},
@@ -237,6 +301,8 @@ async def update_record(resource: str, rid: str, body: RecordBody, user: dict = 
         changes.update({"stage_name": stage["name"], "stage_kind": stage["kind"]})
     changes["updated_at"] = now()
     await db[collection].update_one({"id": rid, "user_id": user["id"]}, {"$set": changes})
+    if resource == "leads" and "stage_id" in changes:
+        await db[collection].update_one({"id": rid, "user_id": user["id"]}, {"$set": {"stage_source": "manual"}})
     if current.get("stage_id") != changes.get("stage_id", current.get("stage_id")):
         await activity(user["id"], resource[:-1], rid, "stage_changed", {"from": current.get("stage_name"), "to": changes.get("stage_name")})
     else:
