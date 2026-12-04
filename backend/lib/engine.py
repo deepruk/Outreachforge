@@ -12,7 +12,7 @@ from lib import mailer
 from lib.slack import send_hot_reply_notification
 from lib.db import db
 from lib.util import new_id, now, start_of_today
-from routers.crm import sync_inbound_reply_to_crm
+from routers.crm import sync_inbound_reply_to_crm, sync_outreach_lead_to_crm
 
 log = logging.getLogger("engine")
 OOO_RE = re.compile(r"out of (the )?office|automatic reply|auto(-| )?reply|on vacation|on leave", re.I)
@@ -130,6 +130,8 @@ async def unsubscribe_message(mid: str) -> bool:
     await db.leads.update_many(
         {"user_id": m["user_id"], "email": m["to_email"].lower(), "status": {"$in": ["pending", "in_progress", "completed"]}},
         {"$set": {"status": "unsubscribed", "next_send_at": None}})
+    async for lead in db.leads.find({"user_id": m["user_id"], "email": m["to_email"].lower()}, {"_id": 0}):
+        await sync_outreach_lead_to_crm(m["user_id"], {**lead, "status": "unsubscribed"})
     return True
 
 
@@ -289,6 +291,7 @@ async def process_campaign(c: dict) -> None:
         idx = lead.get("current_step", 0)
         if idx >= len(steps):
             await db.leads.update_one({"id": lead["id"]}, {"$set": {"status": "completed"}})
+            await sync_outreach_lead_to_crm(c["user_id"], {**lead, "status": "completed"})
             continue
         # Prefer the original sender. If it has exhausted its daily quota or
         # is resting between sends, use another campaign sender with capacity.
@@ -302,6 +305,7 @@ async def process_campaign(c: dict) -> None:
             )
         if await db.unsubscribes.find_one({"user_id": c["user_id"], "email": lead["email"]}):
             await db.leads.update_one({"id": lead["id"]}, {"$set": {"status": "unsubscribed", "next_send_at": None}})
+            await sync_outreach_lead_to_crm(c["user_id"], {**lead, "status": "unsubscribed"})
             continue
         step = steps[idx]
         # known CSV columns render empty (or their |fallback) for leads that lack a value
@@ -361,6 +365,7 @@ async def process_campaign(c: dict) -> None:
             log.warning("send failed %s -> %s: %s", sender["email"], lead["email"], err)
             if "recipient" in err.lower() or "550" in err or "553" in err:
                 await db.leads.update_one({"id": lead["id"]}, {"$set": {"status": "bounced"}})
+                await sync_outreach_lead_to_crm(c["user_id"], {**lead, "status": "bounced"})
             else:
                 await db.senders.update_one({"id": sender["id"]}, {"$set": {"status": "error", "last_error": err}})
                 senders = [s for s in senders if s["id"] != sender["id"]]
@@ -389,6 +394,7 @@ async def process_campaign(c: dict) -> None:
             jitter = timedelta(seconds=random.uniform(-jitter_m * 60, jitter_m * 60)) if jitter_m else timedelta(0)
             upd.update(status="in_progress", next_send_at=now() + timedelta(days=steps[nxt].get("delay_days", 1)) + jitter)
         await db.leads.update_one({"id": lead["id"]}, {"$set": upd})
+        await sync_outreach_lead_to_crm(c["user_id"], {**lead, **upd})
     remaining = await db.leads.count_documents({"campaign_id": c["id"], "status": {"$in": ["pending", "in_progress"]}})
     if remaining == 0:
         await db.campaigns.update_one({"id": c["id"]}, {"$set": {"status": "completed"}})
@@ -416,6 +422,7 @@ async def record_reply(user_id: str, lead: dict, sender_id: str, subject: str, b
     lead_email = (lead.get("email") or from_email).strip().lower()
     suppression_filter, suppression_update = reply_suppression_operation(user_id, lead_email, at)
     await db.leads.update_many(suppression_filter, suppression_update)
+    await sync_outreach_lead_to_crm(user_id, {**lead, "status": "replied"}, reply_label=label, at=at)
     thread = await db.threads.find_one({"user_id": user_id, "lead_id": lead["id"]}, {"_id": 0})
     if thread:
         upd = {"snippet": snippet, "last_at": at, "unread": True}
@@ -519,6 +526,7 @@ async def _sync_sender_unlocked(sender: dict) -> int:
                     {"id": lead["id"], "status": {"$ne": "bounced"}},
                     {"$set": {"status": "bounced", "next_send_at": None}}
                 )
+                await sync_outreach_lead_to_crm(uid, {**lead, "status": "bounced"})
                 await db.messages.update_many(
                     {"user_id": uid, "lead_id": lead["id"]}, {"$set": {"bounced": True}}
                 )
