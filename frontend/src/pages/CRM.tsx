@@ -11,6 +11,8 @@ type Tab = "leads" | "deals" | "contacts" | "companies" | "tasks" | "notes";
 type Stage = { id: string; name: string; position: number; kind: "open" | "won" | "lost" };
 type RecordRow = { id: string; name?: string; title?: string; email?: string; company_name?: string; stage_id?: string; stage_name?: string; value?: number; status?: string; due_at?: string; body?: string; description?: string };
 type Metrics = { contacts: number; companies: number; leads: number; open_deals: number; pipeline_value: number; won_value: number; open_tasks: number; overdue_tasks: number };
+type CRMConfig = { auto_create_contacts_from_replies: boolean; auto_log_email_activity: boolean; auto_create_tasks_for_positive_replies: boolean };
+type ActivityRow = { id: string; entity_type: string; action: string; details: Record<string, unknown>; created_at: string };
 
 const tabs: { id: Tab; label: string; icon: typeof Users }[] = [
   { id: "leads", label: "Lead pipeline", icon: Users },
@@ -32,6 +34,12 @@ export default function CRM() {
   const [stageId, setStageId] = useState("new");
   const qc = useQueryClient();
   const metrics = useQuery({ queryKey: ["crm", "dashboard"], queryFn: () => apiGet<Metrics>("/crm/dashboard") });
+  const settings = useQuery({ queryKey: ["crm", "settings"], queryFn: () => apiGet<CRMConfig>("/crm/settings") });
+  const activityLog = useQuery({ queryKey: ["crm", "activity"], queryFn: () => apiGet<ActivityRow[]>("/crm/activity/recent?limit=20") });
+  const saveSettings = useMutation({
+    mutationFn: (next: CRMConfig) => apiPut<CRMConfig>("/crm/settings", next),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["crm", "settings"] }),
+  });
   const pipeline = tab === "leads" || tab === "deals" ? tab : null;
   const stages = useQuery({ queryKey: ["crm", "pipeline", pipeline], queryFn: () => apiGet<Stage[]>(`/crm/pipelines/${pipeline}`), enabled: !!pipeline });
   const rows = useQuery({ queryKey: ["crm", tab, q], queryFn: () => apiGet<RecordRow[]>(`/crm/${tab}?q=${encodeURIComponent(q)}`) });
@@ -98,5 +106,25 @@ export default function CRM() {
         <div className="p-10 text-center text-sm text-muted-foreground">No {tab} yet. Create your first record above.</div>}
       {create.isError && <p role="alert" className="px-4 pb-3 text-sm text-destructive">{create.error instanceof Error ? create.error.message : "Could not create record."}</p>}
     </Panel>
+    <div className="mt-5 grid gap-5 lg:grid-cols-2">
+      <Panel title="Email-to-CRM automation" testId="crm-email-automation">
+        <div className="space-y-3 p-4">
+          {([
+            ["auto_create_contacts_from_replies", "Create contacts from campaign replies", "When an existing outreach lead replies, link or create their CRM contact."],
+            ["auto_log_email_activity", "Log replies in contact activity", "Keep inbound email subject and a short preview in the contact timeline."],
+            ["auto_create_tasks_for_positive_replies", "Create follow-up tasks for positive replies", "Reserved for a later automation phase; disabled until task rules are configured."],
+          ] as const).map(([key, label, description]) => <label key={key} className="flex items-start gap-3 rounded-lg border border-border p-3">
+            <input type="checkbox" className="mt-1" checked={settings.data?.[key] ?? false} disabled={saveSettings.isPending || key === "auto_create_tasks_for_positive_replies"} onChange={(e) => settings.data && saveSettings.mutate({ ...settings.data, [key]: e.target.checked })} />
+            <span><span className="block text-sm font-medium">{label}</span><span className="mt-1 block text-xs text-muted-foreground">{description}</span></span>
+          </label>)}
+        </div>
+      </Panel>
+      <Panel title="Recent CRM activity" testId="crm-activity">
+        <div className="divide-y divide-border">
+          {(activityLog.data ?? []).map((item) => <div key={item.id} className="px-4 py-3"><p className="text-sm font-medium">{item.action.replaceAll("_", " ")}</p><p className="mt-1 text-xs text-muted-foreground">{item.entity_type} · {new Date(item.created_at).toLocaleString()}</p></div>)}
+          {!activityLog.data?.length && <p className="p-5 text-sm text-muted-foreground">Activity will appear here as CRM records and email replies are updated.</p>}
+        </div>
+      </Panel>
+    </div>
   </AppShell>;
 }
