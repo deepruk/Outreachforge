@@ -143,8 +143,11 @@ async def _run_job(job: dict[str, Any]) -> None:
 
 async def resume_queued_jobs() -> None:
     """Resume persisted queued/running jobs after a backend restart."""
+    from datetime import timedelta
+    stale_before = datetime.now(timezone.utc) - timedelta(minutes=15)
     await db.email_verification_jobs.update_many(
-        {"status": "running"}, {"$set": {"status": "queued", "updated_at": now()}}
+        {"status": "running", "updated_at": {"$lt": stale_before}},
+        {"$set": {"status": "queued", "updated_at": now()}},
     )
     while True:
         job = await db.email_verification_jobs.find_one_and_update(
