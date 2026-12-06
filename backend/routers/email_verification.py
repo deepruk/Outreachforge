@@ -3,11 +3,13 @@ import asyncio
 import csv
 import io
 import logging
+import re
 from typing import Any
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, EmailStr
 from gridfs.errors import NoFile
 from motor.motor_asyncio import AsyncIOMotorGridFSBucket
 
@@ -24,6 +26,10 @@ MAX_EMAILS = 25_000
 BATCH_SIZE = 50
 CONCURRENCY = 5
 bucket = AsyncIOMotorGridFSBucket(db, bucket_name="email_verification_uploads")
+
+
+class EmailCheckRequest(BaseModel):
+    email: EmailStr
 
 
 def _normalise_email(value: str) -> str:
@@ -91,7 +97,7 @@ async def _run_job(job: dict[str, Any]) -> None:
                     upsert=True,
                 )
                 await db.crm_leads.update_many(
-                    {"user_id": uid, "email": email},
+                    {"user_id": uid, "email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}},
                     {"$set": {"email_validation_status": status,
                               "email_validation_checked_at": now(),
                               "email_validation_job_id": job_id, "updated_at": now()}},
@@ -143,6 +149,18 @@ async def resume_queued_jobs() -> None:
             await _run_job(job)
         else:
             await asyncio.sleep(3)
+
+
+@router.post("/check")
+async def check_single_email(payload: EmailCheckRequest, user: dict = Depends(current_user)):
+    email = _normalise_email(str(payload.email))
+    result = await verify_email(email)
+    await db.crm_leads.update_many(
+        {"user_id": user["id"], "email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}},
+        {"$set": {"email_validation_status": result["status"],
+                  "email_validation_checked_at": now(), "updated_at": now()}},
+    )
+    return result
 
 
 @router.post("/jobs", status_code=202)
