@@ -50,13 +50,19 @@ def _resolve_mx(domain: str) -> tuple[list[str], dict]:
         return [host for _, host in records], {"mx_records": [host for _, host in records]}
     except dns.resolver.NXDOMAIN:
         return [], {"dns_error": "domain_not_found"}
-    except (dns.resolver.NoAnswer, dns.resolver.NoNameservers, dns.exception.Timeout):
+    except (dns.resolver.NoNameservers, dns.exception.Timeout):
+        return [], {"dns_error": "lookup_failed"}
+    except dns.resolver.NoAnswer:
         # RFC 5321 permits implicit MX when the domain itself has address records.
         for record_type in ("A", "AAAA"):
             try:
                 dns.resolver.resolve(domain, record_type, lifetime=DNS_TIMEOUT)
                 return [domain], {"mx_records": [], "implicit_mx": True}
-            except Exception:
+            except dns.resolver.NXDOMAIN:
+                return [], {"dns_error": "domain_not_found"}
+            except (dns.resolver.NoNameservers, dns.exception.Timeout):
+                return [], {"dns_error": "lookup_failed"}
+            except dns.resolver.NoAnswer:
                 continue
         return [], {"dns_error": "no_mail_exchange_or_address_record"}
     except Exception as exc:
@@ -121,9 +127,12 @@ async def _get_catch_all(domain: str, mx_hosts: list[str]) -> bool | None:
     try:
         result = await asyncio.to_thread(_smtp_check_sync, probe, mx_hosts, None)
         code = result.get("smtp_code")
-        if code not in (250, 251, 550, 551, 553):
+        if code in (250, 251):
+            is_catch_all = True
+        elif result.get("mailbox_rejected"):
+            is_catch_all = False
+        else:
             return None
-        is_catch_all = code in (250, 251)
         async with _cache_lock:
             _catch_all_cache[domain] = (is_catch_all, now + CATCH_ALL_TTL)
         return is_catch_all
@@ -156,8 +165,7 @@ async def verify_email(email: str) -> dict:
         details["smtp_check"] = "skipped_for_risk_classification"
         return {"email": normalized, "status": "risky", "details": details}
 
-    probe = _random_probe(domain)
-    smtp_result = await asyncio.to_thread(_smtp_check_sync, normalized, mx_hosts, probe)
+    smtp_result = await asyncio.to_thread(_smtp_check_sync, normalized, mx_hosts, None)
     details.update(smtp_result)
 
     code = smtp_result.get("smtp_code")
@@ -170,7 +178,7 @@ async def verify_email(email: str) -> dict:
 
     # A second accepted random recipient indicates a catch-all domain. A failed
     # probe is not conclusive if the server timed out or blocked the test.
-    catch_all = smtp_result.get("catch_all")
+    catch_all = await _get_catch_all(domain, mx_hosts)
     details["catch_all"] = catch_all
     if catch_all is True:
         return {"email": normalized, "status": "risky", "details": details}
