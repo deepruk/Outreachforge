@@ -112,7 +112,7 @@ export default function EmailVerificationPanel() {
             {job.error && <p role="alert" className="text-xs text-destructive">{job.error}</p>}
             <div className="flex flex-wrap gap-2">
               {job.status === "completed" && <Button size="sm" variant="outline" onClick={() => download(job)}><Download className="mr-1 size-3.5" />Download results</Button>}
-              {job.file_retained && <Button size="sm" variant="ghost" className="text-destructive" disabled={deleteFile.isPending} onClick={() => {
+              {job.file_retained && <Button size="sm" variant="ghost" className="text-destructive" disabled={deleteFile.isPending || job.status === "queued" || job.status === "running"} onClick={() => {
                 if (window.confirm("Permanently delete only the uploaded CSV? Verification results and CRM leads will remain.")) deleteFile.mutate(job.id);
               }}><Trash2 className="mr-1 size-3.5" />Delete uploaded file</Button>}
               {!job.file_retained && <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><FileCheck2 className="size-3.5" />Uploaded file deleted; results retained</span>}
