@@ -37,6 +37,8 @@ INDEXES: dict[str, list[IndexModel]] = {
     "crm_activities": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created"), IndexModel([("user_id", ASCENDING), ("source_thread_id", ASCENDING), ("source_message_id", ASCENDING)], name="reply_message", unique=True, partialFilterExpression={"source_message_id": {"$type": "string"}})],
     "crm_settings": [IndexModel([("user_id", ASCENDING)], name="user", unique=True)],
     "crm_pipeline_settings": [IndexModel([("user_id", ASCENDING), ("pipeline", ASCENDING)], name="user_pipeline", unique=True)],
+    "email_verification_jobs": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("status", ASCENDING), ("created_at", ASCENDING)], name="status_created"), IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created")],
+    "email_verification_results": [IndexModel([("user_id", ASCENDING), ("job_id", ASCENDING), ("email", ASCENDING)], name="job_email", unique=True), IndexModel([("user_id", ASCENDING), ("email", ASCENDING), ("checked_at", DESCENDING)], name="user_email_checked")],
 }
 
 
