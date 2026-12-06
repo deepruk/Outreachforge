@@ -15,7 +15,11 @@ SMTP checks are best-effort. Providers may block probes, rate-limit connections,
 
 ## Network requirements
 
-The backend host must allow outbound DNS (UDP/TCP 53) and SMTP to recipient mail servers (TCP 25). Some cloud platforms block outbound port 25. If the backend cannot reach recipient MX servers, results will be unknown/risky; do not interpret that as invalid. Confirm outbound SMTP access before relying on this feature at scale.
+The backend host must allow outbound DNS (UDP/TCP 53) and SMTP to recipient mail servers (TCP 25).
+
+**Render limitation:** Render blocks outbound port 25 on all services. Render Free web services also block ports 465 and 587. Therefore, the current RohenceFlow backend on Render cannot perform direct-to-MX SMTP verification, even if the Render plan is upgraded. The native engine can run its DNS and syntax checks there, but SMTP mailbox checks require running the verification worker on a separate host/provider that permits outbound TCP 25. Do not interpret SMTP timeouts as invalid addresses.
+
+Before enabling full SMTP verification in production, test outbound TCP 25 from the chosen worker host and confirm its provider permits direct-to-MX verification.
 
 Use conservative verification volume and concurrency. SMTP checks are not message sends, but repeated probing can trigger provider defenses. Increase concurrency only after observing provider responses and host limits.
 
