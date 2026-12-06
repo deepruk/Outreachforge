@@ -76,12 +76,12 @@ export default function EmailVerificationPanel() {
     URL.revokeObjectURL(url);
   }
 
-  return <Panel title="Email verification" testId="crm-email-verification">
+  return <Panel title="Rohence Verify" testId="crm-email-verification">
     <div className="space-y-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="max-w-2xl">
           <p className="text-sm font-medium">Verify up to 25,000 unique email addresses per CSV</p>
-          <p className="mt-1 text-xs text-muted-foreground">Upload a CSV with an Email column. Results sync to matching CRM leads. Verification runs only when you upload a file.</p>
+          <p className="mt-1 text-xs text-muted-foreground">Upload a CSV with an Email column. Rohence Verify uses DNS and SMTP checks (no email is sent). Results sync to matching CRM leads; checks run only when you upload a file.</p>
         </div>
         <input ref={inputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(event) => {
           const file = event.target.files?.[0];
