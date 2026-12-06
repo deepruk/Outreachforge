@@ -1,13 +1,10 @@
-"""User-scoped bulk email verification for CRM leads, powered by Reacher."""
+"""User-scoped bulk email verification for CRM leads, powered by Rohence Verify."""
 import asyncio
 import csv
 import io
 import logging
-import os
 from datetime import datetime, timezone
-from typing import Any
 
-import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from gridfs.errors import NoFile
@@ -16,6 +13,7 @@ from motor.motor_asyncio import AsyncIOMotorGridFSBucket
 from lib.auth import current_user
 from lib.db import db
 from lib.util import new_id, now
+from services.email_verifier import verify_email
 
 router = APIRouter(prefix="/crm/email-verification", tags=["crm-email-verification"])
 logger = logging.getLogger(__name__)
@@ -24,7 +22,6 @@ MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 MAX_EMAILS = 25_000
 BATCH_SIZE = 50
 CONCURRENCY = 5
-ALLOWED_STATES = {"safe", "invalid", "risky", "unknown"}
 bucket = AsyncIOMotorGridFSBucket(db, bucket_name="email_verification_uploads")
 
 
@@ -41,35 +38,9 @@ def _email_column(headers: list[str]) -> str | None:
     return None
 
 
-async def _reacher_check(client: httpx.AsyncClient, email: str, semaphore: asyncio.Semaphore) -> dict[str, Any]:
-    base = os.getenv("REACHER_BASE_URL", "").strip().rstrip("/")
-    if not base:
-        raise RuntimeError("Reacher is not configured. Set REACHER_BASE_URL on the backend.")
-    version = os.getenv("REACHER_API_VERSION", "v1").strip().strip("/")
-    headers = {}
-    api_key = os.getenv("REACHER_API_KEY", "").strip()
-    if api_key:
-        headers["Authorization"] = api_key
-    async with semaphore:
-        response = await client.post(
-            f"{base}/{version}/check_email",
-            json={"to_email": email},
-            headers=headers,
-            timeout=httpx.Timeout(90.0, connect=15.0),
-        )
-        response.raise_for_status()
-        payload = response.json()
-    status = str(payload.get("is_reachable", "unknown")).lower()
-    if status not in ALLOWED_STATES:
-        status = "unknown"
-    return {"email": email, "status": status, "details": payload}
-
-
 async def _run_job(job: dict[str, Any]) -> None:
     uid, job_id = job["user_id"], job["id"]
     try:
-        if not os.getenv("REACHER_BASE_URL", "").strip():
-            raise RuntimeError("Reacher is not configured. Set REACHER_BASE_URL on the backend.")
         file_stream = await bucket.open_download_stream(job["file_id"])
         raw = await file_stream.read()
         text = raw.decode("utf-8-sig")
@@ -95,36 +66,40 @@ async def _run_job(job: dict[str, Any]) -> None:
             {"$set": {"total": len(emails), "status": "running", "started_at": now(), "updated_at": now()}},
         )
         semaphore = asyncio.Semaphore(CONCURRENCY)
-        async with httpx.AsyncClient() as client:
-            for offset in range(0, len(emails), BATCH_SIZE):
-                batch = emails[offset:offset + BATCH_SIZE]
-                checked = await asyncio.gather(
-                    *[_reacher_check(client, email, semaphore) for email in batch],
-                    return_exceptions=True,
+
+        async def limited_check(address: str) -> dict[str, Any]:
+            async with semaphore:
+                return await verify_email(address)
+
+        for offset in range(0, len(emails), BATCH_SIZE):
+            batch = emails[offset:offset + BATCH_SIZE]
+            checked = await asyncio.gather(
+                *[limited_check(email) for email in batch],
+                return_exceptions=True,
+            )
+            for email, result in zip(batch, checked):
+                if isinstance(result, Exception):
+                    logger.warning("Native verification failed for job %s: %s", job_id, result)
+                    status, details = "unknown", {"error": str(result)[:300]}
+                else:
+                    status, details = result["status"], result["details"]
+                await db.email_verification_results.update_one(
+                    {"user_id": uid, "job_id": job_id, "email": email},
+                    {"$set": {"user_id": uid, "job_id": job_id, "email": email,
+                              "status": status, "details": details, "checked_at": now()}},
+                    upsert=True,
                 )
-                for email, result in zip(batch, checked):
-                    if isinstance(result, Exception):
-                        logger.warning("Reacher check failed for job %s: %s", job_id, result)
-                        status, details = "unknown", {"error": str(result)[:300]}
-                    else:
-                        status, details = result["status"], result["details"]
-                    await db.email_verification_results.update_one(
-                        {"user_id": uid, "job_id": job_id, "email": email},
-                        {"$set": {"user_id": uid, "job_id": job_id, "email": email,
-                                  "status": status, "details": details, "checked_at": now()}},
-                        upsert=True,
-                    )
-                    await db.crm_leads.update_many(
-                        {"user_id": uid, "email": email},
-                        {"$set": {"email_validation_status": status,
-                                  "email_validation_checked_at": now(),
-                                  "email_validation_job_id": job_id, "updated_at": now()}},
-                    )
-                processed = min(offset + len(batch), len(emails))
-                await db.email_verification_jobs.update_one(
-                    {"id": job_id, "user_id": uid},
-                    {"$set": {"processed": processed, "updated_at": now()}},
+                await db.crm_leads.update_many(
+                    {"user_id": uid, "email": email},
+                    {"$set": {"email_validation_status": status,
+                              "email_validation_checked_at": now(),
+                              "email_validation_job_id": job_id, "updated_at": now()}},
                 )
+            processed = min(offset + len(batch), len(emails))
+            await db.email_verification_jobs.update_one(
+                {"id": job_id, "user_id": uid},
+                {"$set": {"processed": processed, "updated_at": now()}},
+            )
         counts = await db.email_verification_results.aggregate([
             {"$match": {"user_id": uid, "job_id": job_id}},
             {"$group": {"_id": "$status", "count": {"$sum": 1}}},
