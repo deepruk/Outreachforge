@@ -5,6 +5,8 @@ import { apiDelete } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/ui-kit";
 
+type VerificationResult = { email: string; status: "safe" | "invalid" | "risky" | "unknown" };
+
 type VerificationJob = {
   id: string;
   filename: string;
@@ -26,7 +28,29 @@ async function loadJobs(): Promise<VerificationJob[]> {
 export default function EmailVerificationPanel() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [feedback, setFeedback] = useState("");
+  const [singleEmail, setSingleEmail] = useState("");
+  const [singleResult, setSingleResult] = useState<VerificationResult | null>(null);
   const qc = useQueryClient();
+
+  const checkOne = useMutation({
+    mutationFn: async (email: string): Promise<VerificationResult> => {
+      const response = await fetch("/api/crm/email-verification/check", {
+        method: "POST", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      if (!response.ok) {
+        const error = await response.json().catch(() => null);
+        throw new Error(error?.detail || "Could not verify this email.");
+      }
+      return response.json();
+    },
+    onSuccess: (result) => {
+      setSingleResult(result);
+      qc.invalidateQueries({ queryKey: ["crm", "leads"] });
+    },
+    onError: (error) => setFeedback(error instanceof Error ? error.message : "Could not verify this email."),
+  });
   const jobs = useQuery({
     queryKey: ["crm", "email-verification", "jobs"],
     queryFn: loadJobs,
@@ -78,6 +102,16 @@ export default function EmailVerificationPanel() {
 
   return <Panel title="Rohence Verify" testId="crm-email-verification">
     <div className="space-y-3 p-4">
+      <div className="flex flex-wrap items-end gap-2 rounded-md border border-border p-3">
+        <div className="min-w-0 flex-1">
+          <label htmlFor="rohence-single-email" className="mb-1 block text-xs font-medium">Verify one email</label>
+          <input id="rohence-single-email" type="email" value={singleEmail} onChange={(event) => setSingleEmail(event.target.value)} placeholder="name@company.com" className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm" />
+        </div>
+        <Button size="sm" variant="outline" disabled={!singleEmail.trim() || checkOne.isPending} onClick={() => { setSingleResult(null); checkOne.mutate(singleEmail.trim()); }}>
+          {checkOne.isPending ? "Checking…" : "Verify email"}
+        </Button>
+        {singleResult && <p className="w-full text-xs text-muted-foreground">{singleResult.email}: <span className="font-semibold capitalize">{singleResult.status}</span></p>}
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="max-w-2xl">
           <p className="text-sm font-medium">Verify up to 25,000 unique email addresses per CSV</p>
