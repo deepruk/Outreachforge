@@ -24,11 +24,11 @@ MAIL_FROM = "postmaster@rohence.com"
 CATCH_ALL_TTL = timedelta(hours=1)
 
 ROLE_PREFIXES = {
-    "admin", "billing", "contact", " hello", "help", "info", "office",
+    "admin", "billing", "contact", "hello", "help", "info", "office",
     "sales", "support", "team", "webmaster", "noreply", "no-reply",
 }
 DISPOSABLE_DOMAINS = {
-    "10minutemail.com", "10minutemail.net", " guerrillamail.com",
+    "10minutemail.com", "10minutemail.net", "guerrillamail.com",
     "mailinator.com", "tempmail.com", "temp-mail.org", "throwawaymail.com",
     "yopmail.com", "getnada.com", "dispostable.com", "maildrop.cc",
 }
@@ -94,7 +94,13 @@ def _smtp_check_sync(email: str, mx_hosts: list[str], catch_all_probe: str | Non
                         result["catch_all"] = None
                 return result
             if code in (550, 551, 553):
-                result["mailbox_rejected"] = True
+                lowered = result["smtp_message"].lower()
+                mailbox_signals = ("5.1.1", "user unknown", "no such user", "mailbox unavailable",
+                                   "recipient not found", "unknown recipient", "does not exist")
+                if any(signal in lowered for signal in mailbox_signals):
+                    result["mailbox_rejected"] = True
+                else:
+                    result["temporary_or_policy_rejection"] = True
                 return result
             if 400 <= code < 600:
                 result["temporary_or_policy_rejection"] = True
@@ -143,7 +149,8 @@ async def verify_email(email: str) -> dict:
     mx_hosts, dns_details = await asyncio.to_thread(_resolve_mx, domain)
     details.update(dns_details)
     if not mx_hosts:
-        return {"email": normalized, "status": "invalid", "details": details}
+        status = "unknown" if details.get("dns_error") == "lookup_failed" else "invalid"
+        return {"email": normalized, "status": status, "details": details}
 
     if disposable or role_based:
         details["smtp_check"] = "skipped_for_risk_classification"
@@ -156,6 +163,8 @@ async def verify_email(email: str) -> dict:
     code = smtp_result.get("smtp_code")
     if smtp_result.get("mailbox_rejected"):
         return {"email": normalized, "status": "invalid", "details": details}
+    if smtp_result.get("temporary_or_policy_rejection"):
+        return {"email": normalized, "status": "risky", "details": details}
     if code not in (250, 251):
         return {"email": normalized, "status": "unknown", "details": details}
 
