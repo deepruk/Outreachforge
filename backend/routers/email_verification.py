@@ -68,6 +68,8 @@ async def _reacher_check(client: httpx.AsyncClient, email: str, semaphore: async
 async def _run_job(job: dict[str, Any]) -> None:
     uid, job_id = job["user_id"], job["id"]
     try:
+        if not os.getenv("REACHER_BASE_URL", "").strip():
+            raise RuntimeError("Reacher is not configured. Set REACHER_BASE_URL on the backend.")
         file_stream = await bucket.open_download_stream(job["file_id"])
         raw = await file_stream.read()
         text = raw.decode("utf-8-sig")
@@ -150,6 +152,11 @@ async def resume_queued_jobs() -> None:
         {"$set": {"status": "queued", "updated_at": now()}},
     )
     while True:
+        stale_before = datetime.now(timezone.utc) - timedelta(minutes=15)
+        await db.email_verification_jobs.update_many(
+            {"status": "running", "updated_at": {"$lt": stale_before}},
+            {"$set": {"status": "queued", "updated_at": now()}},
+        )
         job = await db.email_verification_jobs.find_one_and_update(
             {"status": "queued"},
             {"$set": {"status": "running", "updated_at": now()}},
