@@ -76,28 +76,28 @@ const GROUPS = [
 ];
 const ALL_NAV = GROUPS.flatMap((g) => g.items);
 
-function SideNav({ user, unread, senders, onNavigate }: { user?: User; unread: number; senders: Sender[]; onNavigate?: () => void }) {
+function SideNav({ user, unread, senders, onNavigate, expanded = true }: { user?: User; unread: number; senders: Sender[]; onNavigate?: () => void; expanded?: boolean }) {
   const navigate = useNavigate();
   const cap = senders.reduce((a, s) => a + s.effective_limit, 0);
   const used = senders.reduce((a, s) => a + s.sent_today, 0);
   return (
     <div className="flex h-full flex-col">
-      <div className="px-4 pb-3 pt-5"><Logo to="/dashboard" /></div>
+      <div className={cn("pb-3 pt-5 transition-all", expanded ? "px-4" : "px-3")}><Logo to="/dashboard" className={cn(!expanded && "[&>span:last-child]:hidden")} /></div>
       <div className="px-3">
-        <button type="button" onClick={() => { navigate("/settings"); onNavigate?.(); }} aria-label="Open workspace and account settings" className="group flex w-full items-center gap-2.5 rounded-lg border border-border bg-panel px-2.5 py-2 text-left transition-colors hover:border-primary/40 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" data-testid="workspace-switcher">
+        <button type="button" onClick={() => { navigate("/settings"); onNavigate?.(); }} aria-label="Open workspace and account settings" className={cn("group flex w-full items-center rounded-lg border border-border bg-panel py-2 text-left transition-colors", expanded ? "gap-2.5 px-2.5" : "justify-center px-1") } hover:border-primary/40 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" data-testid="workspace-switcher">
           <span className="grid size-7 place-items-center rounded-md bg-gradient-to-br from-zinc-700 to-zinc-900 text-[11px] font-bold text-white">
             {(user?.name ?? "W").slice(0, 1).toUpperCase()}
           </span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-[13px] font-medium text-foreground">{user ? `${user.name.split(" ")[0]}'s workspace` : "Workspace"}</p>
           </div>
-          <ChevronsUpDown className="size-3.5 text-muted-foreground transition-colors group-hover:text-foreground" />
+          {expanded && <ChevronsUpDown className="size-3.5 text-muted-foreground transition-colors group-hover:text-foreground" />}
         </button>
       </div>
-      <nav className="mt-4 flex-1 space-y-5 overflow-y-auto px-3 scroll-thin">
+      <nav className={cn("mt-4 flex-1 space-y-5 overflow-y-auto scroll-thin", expanded ? "px-3" : "px-2")}>
         {GROUPS.map((g) => (
           <div key={g.title}>
-            <p className="px-2.5 pb-1.5 text-[11px] font-medium text-muted-foreground/80">{g.title}</p>
+            {expanded && <p className="px-2.5 pb-1.5 text-[11px] font-medium text-muted-foreground/80">{g.title}</p>}
             <div className="space-y-0.5">
               {g.items.map((n) => (
                 <NavLink
@@ -107,7 +107,7 @@ function SideNav({ user, unread, senders, onNavigate }: { user?: User; unread: n
                   data-testid={`nav-${n.id}`}
                   className={({ isActive }) =>
                     cn(
-                      "group relative flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13.5px] font-medium transition-colors duration-150",
+                      "group relative flex items-center rounded-md py-1.5 text-[13.5px] font-medium transition-colors duration-150", expanded ? "gap-2.5 px-2.5" : "justify-center px-1",
                       isActive ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
                     )
                   }
@@ -116,8 +116,8 @@ function SideNav({ user, unread, senders, onNavigate }: { user?: User; unread: n
                     <>
                       {isActive && <span className="absolute -left-3 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r bg-primary" />}
                       <n.icon className={cn("size-4 shrink-0", isActive && "text-primary")} />
-                      <span className="flex-1">{n.label}</span>
-                      {n.id === "inbox" && unread > 0 && (
+                      <span className={cn("flex-1", !expanded && "hidden")}>{n.label}</span>
+                      {n.id === "inbox" && unread > 0 && expanded && (
                         <span className="rounded-full bg-blue-600 px-1.5 py-px font-mono text-[10px] font-semibold text-white" data-testid="nav-inbox-unread-count">{unread}</span>
                       )}
                     </>
@@ -139,8 +139,8 @@ function SideNav({ user, unread, senders, onNavigate }: { user?: User; unread: n
           </div>
           <p className="mt-2 text-[11px] text-muted-foreground">{senders.length} inbox{senders.length === 1 ? "" : "es"} connected</p>
         </div>
-        <a href="mailto:support@outreachforge.io" className="flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground" data-testid="nav-support">
-          <LifeBuoy className="size-4" /> Help & support
+        <a href="mailto:support@outreachforge.io" className={cn("flex items-center rounded-md py-1.5 text-[13px] text-muted-foreground transition-colors", expanded ? "gap-2.5 px-2.5" : "justify-center px-1")} hover:bg-secondary/60 hover:text-foreground" data-testid="nav-support">
+          <LifeBuoy className="size-4 shrink-0" /> {expanded && "Help & support"}
         </a>
       </div>
     </div>
@@ -222,7 +222,7 @@ export function PageHeader({ title, subtitle, actions, eyebrow }: { title: strin
 }
 
 export default function AppShell({ children, wide }: { children: ReactNode; wide?: boolean }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false);\n  const [sidebarExpanded, setSidebarExpanded] = useState(false);
   const [palette, setPalette] = useState(false);
   const loc = useLocation();
   const navigate = useNavigate();
@@ -254,7 +254,7 @@ export default function AppShell({ children, wide }: { children: ReactNode; wide
           <SideNav user={me.data} unread={unread} senders={senderList} onNavigate={() => setOpen(false)} />
         </SheetContent>
       </Sheet>
-      <div className="lg:pl-60">
+      <div className={cn("transition-[padding] duration-200 ease-out", sidebarExpanded ? "lg:pl-60" : "lg:pl-16")}>
         <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-border bg-background/75 px-4 backdrop-blur-xl sm:px-6">
           <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setOpen(true)} data-testid="mobile-nav-button"><Menu className="size-5" /></Button>
           <div className="hidden items-center gap-1.5 text-sm md:flex">
