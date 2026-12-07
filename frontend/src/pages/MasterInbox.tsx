@@ -221,15 +221,15 @@ export default function MasterInbox() {
               </div>
               <form
                 onSubmit={(e) => { e.preventDefault(); if (reply.trim()) send.mutate(); }}
-                className="border-t border-border p-4"
+                className="sticky bottom-0 z-10 flex-none border-t border-border bg-panel p-4"
               >
                 <Textarea
                   value={reply}
                   onChange={(e) => setReply(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && reply.trim()) send.mutate(); }}
-                  rows={3}
+                  rows={4}
                   placeholder={`Reply to ${d.thread.contact_name.split(" ")[0]}…`}
-                  className="resize-none bg-background"
+                  className="!h-28 max-h-28 resize-none overflow-y-auto bg-background field-sizing-fixed"
                   data-testid="reply-textarea"
                 />
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
