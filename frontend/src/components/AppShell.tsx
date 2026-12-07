@@ -83,12 +83,12 @@ function SideNav({ user, unread, senders, onNavigate, expanded = true }: { user?
   return (
     <div className="flex h-full flex-col">
       <div className={cn("pb-3 pt-5 transition-all", expanded ? "px-4" : "px-3")}><Logo to="/dashboard" className={cn(!expanded && "[&>span:last-child]:hidden")} /></div>
-      <div className="px-3">
+      <div className={cn("transition-all", expanded ? "px-3" : "px-2")}>
         <button type="button" onClick={() => { navigate("/settings"); onNavigate?.(); }} aria-label="Open workspace and account settings" className={cn("group flex w-full items-center rounded-lg border border-border bg-panel py-2 text-left transition-colors hover:border-primary/40 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary", expanded ? "gap-2.5 px-2.5" : "justify-center px-1")} data-testid="workspace-switcher">
           <span className="grid size-7 place-items-center rounded-md bg-gradient-to-br from-zinc-700 to-zinc-900 text-[11px] font-bold text-white">
             {(user?.name ?? "W").slice(0, 1).toUpperCase()}
           </span>
-          <div className="min-w-0 flex-1">
+          <div className={cn("min-w-0 flex-1", !expanded && "hidden")}>
             <p className="truncate text-[13px] font-medium text-foreground">{user ? `${user.name.split(" ")[0]}'s workspace` : "Workspace"}</p>
           </div>
           {expanded && <ChevronsUpDown className="size-3.5 text-muted-foreground transition-colors group-hover:text-foreground" />}
@@ -128,8 +128,8 @@ function SideNav({ user, unread, senders, onNavigate, expanded = true }: { user?
           </div>
         ))}
       </nav>
-      <div className="space-y-2 p-3">
-        <div className="rounded-lg border border-border bg-panel p-3" data-testid="sidebar-usage-card">
+      <div className={cn("space-y-2 p-3", !expanded && "px-2")}>
+        <div className={cn("rounded-lg border border-border bg-panel p-3", !expanded && "hidden")} data-testid="sidebar-usage-card">
           <div className="flex items-center justify-between text-xs">
             <span className="font-medium text-foreground">Today's sending</span>
             <span className="font-mono text-muted-foreground">{used}/{cap}</span>
@@ -222,7 +222,8 @@ export function PageHeader({ title, subtitle, actions, eyebrow }: { title: strin
 }
 
 export default function AppShell({ children, wide }: { children: ReactNode; wide?: boolean }) {
-  const [open, setOpen] = useState(false);\n  const [sidebarExpanded, setSidebarExpanded] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [sidebarExpanded, setSidebarExpanded] = useState(false);
   const [palette, setPalette] = useState(false);
   const loc = useLocation();
   const navigate = useNavigate();
@@ -245,8 +246,8 @@ export default function AppShell({ children, wide }: { children: ReactNode; wide
   const current = ALL_NAV.find((n) => loc.pathname.startsWith(n.to));
   return (
     <div className="min-h-screen bg-background">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 border-r border-sidebar-border bg-sidebar lg:block">
-        <SideNav user={me.data} unread={unread} senders={senderList} />
+      <aside className={cn("fixed inset-y-0 left-0 z-30 hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-200 ease-out lg:block", sidebarExpanded ? "w-60" : "w-16")} onMouseEnter={() => setSidebarExpanded(true)} onMouseLeave={() => setSidebarExpanded(false)} data-testid="app-sidebar">
+        <SideNav user={me.data} unread={unread} senders={senderList} expanded={sidebarExpanded} />
       </aside>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="left" className="w-64 bg-sidebar p-0">
