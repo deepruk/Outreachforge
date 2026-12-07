@@ -27,10 +27,13 @@ class AccountPatch(BaseModel):
     status: Literal["active", "paused", "disconnected"] | None = None
 
 class StepIn(BaseModel):
-    type: Literal["connection_request", "send_message", "create_task", "end"]
+    type: Literal["connection_request", "wait_for_connection", "send_message", "create_task", "end"]
     message: str = Field(default="", max_length=3000)
     delay_days: int = Field(default=0, ge=0, le=90)
     label: str = Field(default="", max_length=120)
+
+class LeadLinkedInPatch(BaseModel):
+    linkedin_profile_url: str = Field(min_length=1, max_length=500)
 
 class CampaignIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
@@ -39,7 +42,7 @@ class CampaignIn(BaseModel):
     stop_on_reply: bool = True
 
 class TaskComplete(BaseModel):
-    outcome: Literal["connection_request_sent", "connection_accepted", "connection_declined", "message_sent", "reply_received", "meeting_booked", "not_interested", "skipped"]
+    outcome: Literal["connection_request_sent", "connection_accepted", "connection_declined", "message_sent", "reply_received", "meeting_booked", "not_interested", "still_pending", "skipped"]
     note: str = Field(default="", max_length=2000)
     message: str = Field(default="", max_length=3000)
 
@@ -121,6 +124,16 @@ async def list_leads(q: str = Query("", max_length=120), limit: int = Query(200,
     rows = await db.crm_leads.find(flt, {"_id": 0}).sort("updated_at", -1).limit(limit).to_list(limit)
     return rows
 
+@router.patch("/leads/{lead_id}")
+async def update_lead_linkedin(lead_id: str, body: LeadLinkedInPatch, user: dict = Depends(current_user)):
+    uid = user["id"]
+    await owned("crm_leads", uid, lead_id)
+    url = body.linkedin_profile_url.strip()
+    if not url.startswith("https://www.linkedin.com/"):
+        raise HTTPException(400, "Enter a valid LinkedIn profile URL")
+    await db.crm_leads.update_one({"id": lead_id, "user_id": uid}, {"$set": {"linkedin_profile_url": url, "updated_at": now()}})
+    return await owned("crm_leads", uid, lead_id)
+
 @router.get("/campaigns")
 async def list_campaigns(user: dict = Depends(current_user)):
     return await db.linkedin_campaigns.find({"user_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(200)
@@ -169,7 +182,7 @@ async def launch_campaign(campaign_id: str, lead_ids: list[str], user: dict = De
                       "updated_at": now(), "last_activity_at": None}
         await db.linkedin_enrollments.insert_one(enrollment)
         if first_step["type"] == "end":
-            await db.linkedin_enrollments.update_one({"id": enrollment_id}, {"$set": {"status": "completed"}})
+            await db.linkedin_enrollments.update_one({"id": enrollment_id, "user_id": uid}, {"$set": {"status": "completed"}})
             continue
         due = now() + timedelta(days=first_step.get("delay_days", 0))
         task = {"id": new_id(), "user_id": uid, "campaign_id": campaign_id, "enrollment_id": enrollment_id,
@@ -210,12 +223,24 @@ async def complete_task(task_id: str, body: TaskComplete, user: dict = Depends(c
         raise HTTPException(409, "This task has already been completed or cancelled")
     campaign = await owned("linkedin_campaigns", uid, task["campaign_id"])
     enrollment = await owned("linkedin_enrollments", uid, task["enrollment_id"])
-    await db.linkedin_tasks.update_one({"id": task_id, "user_id": uid, "status": {"$in": ["ready", "queued", "in_progress"]}},
+    result = await db.linkedin_tasks.update_one(
+        {"id": task_id, "user_id": uid, "status": {"$in": ["ready", "queued", "in_progress"]}},
         {"$set": {"status": "completed" if body.outcome != "skipped" else "skipped",
                   "outcome": body.outcome, "note": body.note, "message_draft": body.message or task.get("message_draft", ""),
                   "completed_at": now(), "updated_at": now()}})
+    if result.matched_count != 1:
+        raise HTTPException(409, "This task was already updated")
     await log_activity(uid, task["crm_lead_id"], task["campaign_id"], task["linkedin_account_id"], task_id, body.outcome,
                        {"note": body.note, "message": body.message})
+    if body.outcome == "still_pending":
+        due = now() + timedelta(days=2)
+        retry = {**task, "id": new_id(), "status": "queued", "due_at": due, "created_at": now(),
+                 "updated_at": now(), "outcome": None, "completed_at": None}
+        retry.pop("_id", None)
+        await db.linkedin_tasks.insert_one(retry)
+        await db.linkedin_enrollments.update_one({"id": enrollment["id"], "user_id": uid},
+            {"$set": {"status": "waiting", "updated_at": now(), "last_activity_at": now()}})
+        return {"ok": True, "next_step_created": False, "waiting": True}
     terminal = body.outcome in {"reply_received", "meeting_booked", "not_interested", "connection_declined", "skipped"}
     next_index = enrollment["current_step_index"] + 1
     if terminal or campaign["status"] != "active" or next_index >= len(campaign["steps"]):
