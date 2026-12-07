@@ -229,7 +229,7 @@ export default function MasterInbox() {
                   onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && reply.trim()) send.mutate(); }}
                   rows={4}
                   placeholder={`Reply to ${d.thread.contact_name.split(" ")[0]}…`}
-                  className="!h-28 max-h-28 resize-none overflow-y-auto bg-background field-sizing-fixed"
+                  className="!h-28 min-h-20 max-h-[60vh] resize-y overflow-y-auto bg-background field-sizing-fixed"
                   data-testid="reply-textarea"
                 />
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
