@@ -258,7 +258,7 @@ export default function MasterInbox() {
                     rows={4}
                     placeholder={`Reply to ${d.thread.contact_name.split(" ")[0]}…`}
                     style={{ height: replyBoxHeight }}
-                    className="!h-auto min-h-0 max-h-none resize-none overflow-y-auto bg-background field-sizing-fixed"
+                    className="min-h-0 max-h-none resize-none overflow-y-auto bg-background field-sizing-fixed"
                     data-testid="reply-textarea"
                   />
                 </div>
