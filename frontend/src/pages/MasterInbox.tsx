@@ -138,7 +138,7 @@ export default function MasterInbox() {
             >
               {f.key === "all" ? <Inbox className="size-4 shrink-0" /> : f.key === "unread" ? <CircleDot className="size-4 shrink-0 text-blue-500" /> : f.key === "interested" ? <BadgeCheck className="size-4 shrink-0 text-emerald-400" /> : f.key === "meeting_booked" ? <CalendarCheck className="size-4 shrink-0 text-indigo-400" /> : f.key === "not_interested" ? <Ban className="size-4 shrink-0 text-rose-400" /> : f.key === "out_of_office" ? <Clock3 className="size-4 shrink-0 text-orange-400" /> : <UserX className="size-4 shrink-0 text-slate-400" />}
               <span className={cn("flex-1 whitespace-nowrap text-left transition-opacity duration-150", foldersExpanded ? "opacity-100" : "opacity-0")}>{f.label}</span>
-              <span className="font-mono text-[11px] text-muted-foreground transition-opacity duration-150" data-testid={`inbox-folder-count-${f.key}`}>{counts.data?.[f.key] ?? 0}</span>
+              <span className={cn("font-mono text-[11px] text-muted-foreground transition-opacity duration-150", foldersExpanded ? "opacity-100" : "opacity-0")} data-testid={`inbox-folder-count-${f.key}`}>{counts.data?.[f.key] ?? 0}</span>
             </button>
           ))}
         </aside>
