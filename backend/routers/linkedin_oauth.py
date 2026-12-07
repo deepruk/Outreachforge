@@ -5,7 +5,6 @@ messaging/invitation APIs are not implied by the sign-in product.
 """
 import os
 import secrets
-from datetime import timedelta
 from urllib.parse import urlencode
 
 import httpx
@@ -17,7 +16,12 @@ from lib.db import db
 from lib.util import new_id, now
 
 router = APIRouter(prefix="/linkedin/oauth", tags=["linkedin-oauth"])
-FRONTEND_PATH = "/linkedin"
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://outreachforge-1.onrender.com").rstrip("/")
+
+
+def _frontend_redirect(query: dict[str, str] | None = None) -> RedirectResponse:
+    suffix = "?" + urlencode(query) if query else ""
+    return RedirectResponse(FRONTEND_URL + "/linkedin" + suffix, status_code=302)
 
 
 def _settings():
@@ -50,22 +54,21 @@ async def start(user: dict = Depends(current_user)):
 
 @router.get("/callback")
 async def callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None):
-    frontend = FRONTEND_PATH
     if error:
-        return RedirectResponse(frontend + "?linkedin_error=authorization_denied", status_code=302)
+        return _frontend_redirect({"linkedin_error": "authorization_denied"})
     if not code or not state:
-        return RedirectResponse(frontend + "?linkedin_error=invalid_callback", status_code=302)
+        return _frontend_redirect({"linkedin_error": "invalid_callback"})
 
+    # The one-time, unguessable state was created only after an authenticated
+    # user initiated the flow. Use its bound user_id here rather than relying
+    # on a cross-site session cookie surviving LinkedIn's redirect.
     state_row = await db.linkedin_oauth_states.find_one_and_delete({"state": state})
     if not state_row:
-        return RedirectResponse(frontend + "?linkedin_error=state_expired", status_code=302)
+        return _frontend_redirect({"linkedin_error": "state_expired"})
 
-    try:
-        user = await current_user(request)
-    except HTTPException:
-        return RedirectResponse("/login?next=%2Flinkedin", status_code=302)
-    if user["id"] != state_row["user_id"]:
-        return RedirectResponse(frontend + "?linkedin_error=state_mismatch", status_code=302)
+    user = await db.users.find_one({"id": state_row["user_id"]}, {"_id": 0})
+    if not user:
+        return _frontend_redirect({"linkedin_error": "user_not_found"})
 
     try:
         client_id, client_secret, redirect_uri = _settings()
@@ -122,6 +125,6 @@ async def callback(request: Request, code: str | None = None, state: str | None 
                 "id": new_id(), "user_id": user["id"], **account_data, "created_at": now(),
             })
         # Access tokens are intentionally not persisted: this feature only links identity.
-        return RedirectResponse(frontend + "?linkedin_connected=1", status_code=302)
+        return _frontend_redirect({"linkedin_connected": "1"})
     except Exception:
-        return RedirectResponse(frontend + "?linkedin_error=connection_failed", status_code=302)
+        return _frontend_redirect({"linkedin_error": "connection_failed"})
