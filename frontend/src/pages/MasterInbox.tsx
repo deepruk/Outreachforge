@@ -124,7 +124,7 @@ export default function MasterInbox() {
         </Button>
       </div>
 
-      <div className="relative grid h-[calc(100vh-11.5rem)] min-h-[520px] overflow-hidden rounded-xl border border-border bg-panel lg:grid-cols-[24px_360px_1fr] md:grid-cols-[320px_1fr]">
+      <div className="relative grid h-[calc(100vh-11.5rem)] min-h-[520px] overflow-hidden rounded-xl border border-border bg-panel lg:grid-cols-[56px_360px_1fr] md:grid-cols-[320px_1fr]">
         <aside className="absolute inset-y-0 left-0 z-30 hidden overflow-hidden border-r border-border bg-panel py-3 shadow-xl backdrop-blur transition-[width] duration-200 ease-out lg:block" style={{ width: foldersExpanded ? 220 : 56 }} onMouseEnter={() => setFoldersExpanded(true)} onMouseLeave={() => setFoldersExpanded(false)} data-testid="inbox-folders">
           {FOLDERS.map((f) => (
             <button
@@ -138,7 +138,7 @@ export default function MasterInbox() {
             >
               {f.key === "all" ? <Inbox className="size-4 shrink-0" /> : f.key === "unread" ? <CircleDot className="size-4 shrink-0 text-blue-500" /> : f.key === "interested" ? <BadgeCheck className="size-4 shrink-0 text-emerald-400" /> : f.key === "meeting_booked" ? <CalendarCheck className="size-4 shrink-0 text-indigo-400" /> : f.key === "not_interested" ? <Ban className="size-4 shrink-0 text-rose-400" /> : f.key === "out_of_office" ? <Clock3 className="size-4 shrink-0 text-orange-400" /> : <UserX className="size-4 shrink-0 text-slate-400" />}
               <span className={cn("flex-1 whitespace-nowrap text-left transition-opacity duration-150", foldersExpanded ? "opacity-100" : "opacity-0")}>{f.label}</span>
-              <span className="font-mono text-[11px] text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/folders:opacity-100" data-testid={`inbox-folder-count-${f.key}`}>{counts.data?.[f.key] ?? 0}</span>
+              <span className="font-mono text-[11px] text-muted-foreground transition-opacity duration-150" data-testid={`inbox-folder-count-${f.key}`}>{counts.data?.[f.key] ?? 0}</span>
             </button>
           ))}
         </aside>
