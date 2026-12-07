@@ -15,6 +15,7 @@ import AIWriter from "@/pages/AIWriter";
 import PrivacyPolicy from "@/pages/PrivacyPolicy";
 import TermsOfService from "@/pages/TermsOfService";
 import CRM from "@/pages/CRM";
+import LinkedInOutreach from "@/pages/LinkedInOutreach";
 
 // One <Route> per page in src/pages; BrowserRouter already wraps this in main.tsx.
 export default function App() {
@@ -30,6 +31,7 @@ export default function App() {
         <Route path="/signup" element={<AuthPage mode="signup" />} />
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/crm" element={<CRM />} />
+        <Route path="/linkedin" element={<LinkedInOutreach />} />
         <Route path="/campaigns" element={<Campaigns />} />
         <Route path="/campaigns/:id" element={<CampaignDetail />} />
         <Route path="/inbox" element={<MasterInbox />} />
