@@ -3,7 +3,7 @@ import { Link, NavLink, Navigate, useLocation, useNavigate } from "react-router-
 import { useQuery } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
 import {
-  Activity, BarChart3, BookOpen, BriefcaseBusiness, ChevronDown, ChevronsUpDown, CornerDownLeft, Inbox, LayoutDashboard, LifeBuoy, LogOut,
+  Activity, BarChart3, BookOpen, BriefcaseBusiness, ChevronDown, ChevronsUpDown, CornerDownLeft, Inbox, LayoutDashboard, LifeBuoy, Linkedin, LogOut,
   Mail, Menu, Moon, Plus, PlugZap, Search, Send, Server, Settings as SettingsIcon, Sun, Upload, User as UserIcon, WandSparkles,
 } from "lucide-react";
 import { ApiError, apiGet } from "@/lib/api";
@@ -56,6 +56,7 @@ const GROUPS = [
     title: "Outreach",
     items: [
       { to: "/campaigns", label: "Campaigns", icon: Mail, id: "campaigns" },
+      { to: "/linkedin", label: "LinkedIn Outreach", icon: Linkedin, id: "linkedin" },
       { to: "/ai-writer", label: "AI Email Writer", icon: WandSparkles, id: "ai-writer" },
       { to: "/inbox", label: "Master Inbox", icon: Inbox, id: "inbox" },
       { to: "/senders", label: "Sender Accounts", icon: Server, id: "senders" },
