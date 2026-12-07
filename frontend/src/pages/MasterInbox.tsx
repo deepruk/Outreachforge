@@ -123,21 +123,21 @@ export default function MasterInbox() {
         </Button>
       </div>
 
-      <div className="grid h-[calc(100vh-11.5rem)] min-h-[520px] overflow-hidden rounded-xl border border-border bg-panel lg:grid-cols-[220px_360px_1fr] md:grid-cols-[320px_1fr]">
-        <aside className="hidden border-r border-border p-3 lg:block" data-testid="inbox-folders">
+      <div className="relative grid h-[calc(100vh-11.5rem)] min-h-[520px] overflow-hidden rounded-xl border border-border bg-panel lg:grid-cols-[24px_360px_1fr] md:grid-cols-[320px_1fr]">
+        <aside className="group/folders absolute inset-y-0 left-0 z-30 hidden w-6 overflow-hidden border-r border-border bg-panel/95 py-3 shadow-lg backdrop-blur transition-[width] duration-200 ease-out hover:w-[220px] hover:border-primary/30 lg:block" data-testid="inbox-folders">
           {FOLDERS.map((f) => (
             <button
               key={f.key}
               onClick={() => setFolder(f.key)}
               data-testid={`inbox-folder-${f.key}`}
               className={cn(
-                "flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors duration-150",
+                "mx-1 flex h-9 w-[210px] items-center gap-2 rounded-md px-2.5 py-1.5 text-xs transition-colors duration-150",
                 folder === f.key ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-foreground/[0.03] hover:text-foreground/90",
               )}
             >
               {f.dot ? <span className={cn("size-2 rounded-full", f.dot)} /> : <Inbox className="size-3.5" />}
-              <span className="flex-1 text-left">{f.label}</span>
-              <span className="font-mono text-xs text-muted-foreground" data-testid={`inbox-folder-count-${f.key}`}>{counts.data?.[f.key] ?? 0}</span>
+              <span className="flex-1 whitespace-nowrap text-left opacity-0 transition-opacity duration-150 group-hover/folders:opacity-100">{f.label}</span>
+              <span className="font-mono text-[11px] text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/folders:opacity-100" data-testid={`inbox-folder-count-${f.key}`}>{counts.data?.[f.key] ?? 0}</span>
             </button>
           ))}
         </aside>
