@@ -225,25 +225,31 @@ export default function MasterInbox() {
                 onSubmit={(e) => { e.preventDefault(); if (reply.trim()) send.mutate(); }}
                 className="sticky bottom-0 z-10 flex-none border-t border-border bg-panel p-4"
               >
-                <div className="relative pt-2">
+                <div className="relative pt-4">
                   <div
                     role="separator"
+                    aria-orientation="horizontal"
                     aria-label="Resize reply box"
-                    title="Drag up to expand or down to shrink"
-                    className="absolute left-0 top-0 z-20 flex h-3 w-10 -translate-y-1/2 cursor-ns-resize items-center justify-center rounded-full border border-border bg-muted hover:bg-accent touch-none"
+                    title="Drag this handle upward to expand or downward to shrink"
+                    className="absolute left-0 top-0 z-30 flex h-4 w-16 -translate-y-1/2 touch-none cursor-ns-resize select-none items-center justify-start rounded-md border border-primary/50 bg-background px-2 shadow-md hover:bg-accent"
                     onPointerDown={(e) => {
+                      e.preventDefault();
                       e.currentTarget.setPointerCapture(e.pointerId);
                       resizeStart.current = { y: e.clientY, height: replyBoxHeight };
                     }}
                     onPointerMove={(e) => {
                       if (!resizeStart.current) return;
-                      const nextHeight = resizeStart.current.height + resizeStart.current.y - e.clientY;
-                      setReplyBoxHeight(Math.max(80, Math.min(600, nextHeight)));
+                      e.preventDefault();
+                      const delta = resizeStart.current.y - e.clientY;
+                      setReplyBoxHeight(Math.max(80, Math.min(600, resizeStart.current.height + delta)));
                     }}
-                    onPointerUp={() => { resizeStart.current = null; }}
-                    onPointerCancel={() => { resizeStart.current = null; }}
+                    onPointerUp={(e) => {
+                      if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+                      resizeStart.current = null;
+                    }}
+                    onLostPointerCapture={() => { resizeStart.current = null; }}
                   >
-                    <span className="h-0.5 w-5 rounded-full bg-muted-foreground/70" />
+                    <span className="h-1 w-10 rounded-full bg-primary" />
                   </div>
                   <Textarea
                     value={reply}
