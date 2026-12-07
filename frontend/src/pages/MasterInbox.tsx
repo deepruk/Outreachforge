@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Building2, Inbox, Loader2, Mail, MailOpen, RefreshCw, Search, Send } from "lucide-react";
@@ -46,6 +46,8 @@ function Message({ m }: { m: ThreadMessage }) {
 }
 
 export default function MasterInbox() {
+  const [replyBoxHeight, setReplyBoxHeight] = useState(112);
+  const resizeStart = useRef<{ y: number; height: number } | null>(null);
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const selected = params.get("t");
@@ -223,15 +225,37 @@ export default function MasterInbox() {
                 onSubmit={(e) => { e.preventDefault(); if (reply.trim()) send.mutate(); }}
                 className="sticky bottom-0 z-10 flex-none border-t border-border bg-panel p-4"
               >
-                <Textarea
-                  value={reply}
-                  onChange={(e) => setReply(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && reply.trim()) send.mutate(); }}
-                  rows={4}
-                  placeholder={`Reply to ${d.thread.contact_name.split(" ")[0]}…`}
-                  className="!h-28 min-h-20 max-h-[60vh] resize-y overflow-y-auto bg-background field-sizing-fixed"
-                  data-testid="reply-textarea"
-                />
+                <div className="relative pt-2">
+                  <div
+                    role="separator"
+                    aria-label="Resize reply box"
+                    title="Drag up to expand or down to shrink"
+                    className="absolute left-0 top-0 z-20 flex h-3 w-10 -translate-y-1/2 cursor-ns-resize items-center justify-center rounded-full border border-border bg-muted hover:bg-accent touch-none"
+                    onPointerDown={(e) => {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      resizeStart.current = { y: e.clientY, height: replyBoxHeight };
+                    }}
+                    onPointerMove={(e) => {
+                      if (!resizeStart.current) return;
+                      const nextHeight = resizeStart.current.height + resizeStart.current.y - e.clientY;
+                      setReplyBoxHeight(Math.max(80, Math.min(600, nextHeight)));
+                    }}
+                    onPointerUp={() => { resizeStart.current = null; }}
+                    onPointerCancel={() => { resizeStart.current = null; }}
+                  >
+                    <span className="h-0.5 w-5 rounded-full bg-muted-foreground/70" />
+                  </div>
+                  <Textarea
+                    value={reply}
+                    onChange={(e) => setReply(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && reply.trim()) send.mutate(); }}
+                    rows={4}
+                    placeholder={`Reply to ${d.thread.contact_name.split(" ")[0]}…`}
+                    style={{ height: replyBoxHeight }}
+                    className="!h-auto min-h-0 max-h-none resize-none overflow-y-auto bg-background field-sizing-fixed"
+                    data-testid="reply-textarea"
+                  />
+                </div>
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-col gap-1">
                     <span className="text-[11px] text-muted-foreground/70">Ctrl/⌘ + Enter to send · sends from {d.thread.sender_email}</span>
