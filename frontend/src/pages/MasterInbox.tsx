@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Building2, Inbox, Loader2, Mail, MailOpen, RefreshCw, Search, Send } from "lucide-react";
+import { ArrowLeft, Ban, BadgeCheck, Building2, CalendarCheck, CircleDot, Clock3, Inbox, Loader2, Mail, MailOpen, RefreshCw, Search, Send, UserX } from "lucide-react";
 import { toast } from "sonner";
 import { apiGet, apiPatch, apiPost } from "@/lib/api";
 import type { InboxCounts, SyncResult, Thread, ThreadDetail, ThreadLabel, ThreadMessage } from "@/lib/types";
@@ -135,7 +135,7 @@ export default function MasterInbox() {
                 folder === f.key ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-foreground/[0.03] hover:text-foreground/90",
               )}
             >
-              {f.dot ? <span className={cn("size-2 rounded-full", f.dot)} /> : <Inbox className="size-3.5" />}
+              {f.key === "all" ? <Inbox className="size-4 shrink-0" /> : f.key === "unread" ? <CircleDot className="size-4 shrink-0 text-blue-500" /> : f.key === "interested" ? <BadgeCheck className="size-4 shrink-0 text-emerald-400" /> : f.key === "meeting_booked" ? <CalendarCheck className="size-4 shrink-0 text-indigo-400" /> : f.key === "not_interested" ? <Ban className="size-4 shrink-0 text-rose-400" /> : f.key === "out_of_office" ? <Clock3 className="size-4 shrink-0 text-orange-400" /> : <UserX className="size-4 shrink-0 text-slate-400" />}
               <span className="flex-1 whitespace-nowrap text-left opacity-0 transition-opacity duration-150 group-hover/folders:opacity-100">{f.label}</span>
               <span className="font-mono text-[11px] text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/folders:opacity-100" data-testid={`inbox-folder-count-${f.key}`}>{counts.data?.[f.key] ?? 0}</span>
             </button>
@@ -231,7 +231,7 @@ export default function MasterInbox() {
                     aria-orientation="horizontal"
                     aria-label="Resize reply box"
                     title="Drag this handle upward to expand or downward to shrink"
-                    className="absolute left-0 top-0 z-30 flex h-4 w-16 -translate-y-1/2 touch-none cursor-ns-resize select-none items-center justify-start rounded-md border border-primary/50 bg-background px-2 shadow-md hover:bg-accent"
+                    className="absolute left-0 top-0 z-30 flex h-3 w-12 -translate-y-1/2 touch-none cursor-ns-resize select-none items-center justify-center rounded-full border border-primary/40 bg-background/95 px-1.5 shadow-sm hover:bg-accent"
                     onPointerDown={(e) => {
                       e.preventDefault();
                       e.currentTarget.setPointerCapture(e.pointerId);
@@ -249,7 +249,7 @@ export default function MasterInbox() {
                     }}
                     onLostPointerCapture={() => { resizeStart.current = null; }}
                   >
-                    <span className="h-1 w-10 rounded-full bg-primary" />
+                    <span className="h-0.5 w-7 rounded-full bg-primary" />
                   </div>
                   <Textarea
                     value={reply}
