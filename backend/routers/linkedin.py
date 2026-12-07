@@ -208,6 +208,34 @@ async def pause_campaign(campaign_id: str, user: dict = Depends(current_user)):
         {"$set": {"status": "paused", "updated_at": now()}})
     return {"ok": True}
 
+@router.post("/campaigns/{campaign_id}/resume")
+async def resume_campaign(campaign_id: str, user: dict = Depends(current_user)):
+    uid = user["id"]
+    campaign = await owned("linkedin_campaigns", uid, campaign_id)
+    if campaign["status"] != "paused":
+        raise HTTPException(409, "Only paused campaigns can be resumed")
+    resumed = 0
+    async for enrollment in db.linkedin_enrollments.find({"user_id": uid, "campaign_id": campaign_id, "status": "paused"}):
+        step_index = enrollment.get("current_step_index", 0)
+        if step_index >= len(campaign["steps"]):
+            await db.linkedin_enrollments.update_one({"id": enrollment["id"], "user_id": uid}, {"$set": {"status": "completed"}})
+            continue
+        step = campaign["steps"][step_index]
+        if step["type"] == "end":
+            await db.linkedin_enrollments.update_one({"id": enrollment["id"], "user_id": uid}, {"$set": {"status": "completed"}})
+            continue
+        due = now() + timedelta(days=step.get("delay_days", 0))
+        task = {"id": new_id(), "user_id": uid, "campaign_id": campaign_id, "enrollment_id": enrollment["id"],
+                "crm_lead_id": enrollment["crm_lead_id"], "linkedin_account_id": enrollment["linkedin_account_id"],
+                "type": step["type"], "label": step.get("label") or step["type"].replace("_", " ").title(),
+                "message_draft": step.get("message", ""), "status": "queued" if due > now() else "ready",
+                "due_at": due, "created_at": now(), "updated_at": now(), "outcome": None}
+        await db.linkedin_tasks.insert_one(task)
+        await db.linkedin_enrollments.update_one({"id": enrollment["id"], "user_id": uid}, {"$set": {"status": "active", "updated_at": now()}})
+        resumed += 1
+    await db.linkedin_campaigns.update_one({"id": campaign_id, "user_id": uid}, {"$set": {"status": "active", "updated_at": now()}})
+    return {"ok": True, "resumed": resumed}
+
 @router.get("/tasks")
 async def list_tasks(status: str | None = None, user: dict = Depends(current_user)):
     flt: dict[str, Any] = {"user_id": user["id"]}
