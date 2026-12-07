@@ -142,7 +142,7 @@ export default function MasterInbox() {
           ))}
         </aside>
 
-        <div className={cn("flex min-h-0 flex-col border-r border-border", selected && "hidden md:flex")}>
+        <div className={cn("flex min-h-0 min-w-0 flex-col border-r border-border lg:col-start-2", selected && "hidden md:flex")}>
           <div className="space-y-2 border-b border-border p-3">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -188,7 +188,7 @@ export default function MasterInbox() {
           </ul>
         </div>
 
-        <section className={cn("flex min-h-0 flex-col", !selected && "hidden md:flex")} data-testid="inbox-thread-view">
+        <section className={cn("flex min-h-0 min-w-0 flex-col lg:col-start-3", !selected && "hidden md:flex")} data-testid="inbox-thread-view">
           {!selected || !d ? (
             <div className="flex flex-1 flex-col items-center justify-center text-center text-sm text-muted-foreground">
               {detail.isLoading ? <Loader2 className="size-5 animate-spin" /> : <><Mail className="mb-3 size-7 text-muted-foreground/70" />Select a conversation to read and reply.</>}
