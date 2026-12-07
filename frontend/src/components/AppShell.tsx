@@ -84,7 +84,7 @@ function SideNav({ user, unread, senders, onNavigate, expanded = true }: { user?
     <div className="flex h-full flex-col">
       <div className={cn("pb-3 pt-5 transition-all", expanded ? "px-4" : "px-3")}><Logo to="/dashboard" className={cn(!expanded && "[&>span:last-child]:hidden")} /></div>
       <div className="px-3">
-        <button type="button" onClick={() => { navigate("/settings"); onNavigate?.(); }} aria-label="Open workspace and account settings" className={cn("group flex w-full items-center rounded-lg border border-border bg-panel py-2 text-left transition-colors", expanded ? "gap-2.5 px-2.5" : "justify-center px-1") } hover:border-primary/40 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" data-testid="workspace-switcher">
+        <button type="button" onClick={() => { navigate("/settings"); onNavigate?.(); }} aria-label="Open workspace and account settings" className={cn("group flex w-full items-center rounded-lg border border-border bg-panel py-2 text-left transition-colors hover:border-primary/40 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary", expanded ? "gap-2.5 px-2.5" : "justify-center px-1")} data-testid="workspace-switcher">
           <span className="grid size-7 place-items-center rounded-md bg-gradient-to-br from-zinc-700 to-zinc-900 text-[11px] font-bold text-white">
             {(user?.name ?? "W").slice(0, 1).toUpperCase()}
           </span>
@@ -139,7 +139,7 @@ function SideNav({ user, unread, senders, onNavigate, expanded = true }: { user?
           </div>
           <p className="mt-2 text-[11px] text-muted-foreground">{senders.length} inbox{senders.length === 1 ? "" : "es"} connected</p>
         </div>
-        <a href="mailto:support@outreachforge.io" className={cn("flex items-center rounded-md py-1.5 text-[13px] text-muted-foreground transition-colors", expanded ? "gap-2.5 px-2.5" : "justify-center px-1")} hover:bg-secondary/60 hover:text-foreground" data-testid="nav-support">
+        <a href="mailto:support@outreachforge.io" className={cn("flex items-center rounded-md py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground", expanded ? "gap-2.5 px-2.5" : "justify-center px-1")} data-testid="nav-support">
           <LifeBuoy className="size-4 shrink-0" /> {expanded && "Help & support"}
         </a>
       </div>
