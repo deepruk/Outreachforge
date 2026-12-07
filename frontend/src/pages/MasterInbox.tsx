@@ -124,8 +124,8 @@ export default function MasterInbox() {
         </Button>
       </div>
 
-      <div className="relative grid h-[calc(100vh-11.5rem)] min-h-[520px] overflow-hidden rounded-xl border border-border bg-panel lg:grid-cols-[56px_360px_1fr] md:grid-cols-[320px_1fr]">
-        <aside className="absolute inset-y-0 left-0 z-30 hidden overflow-hidden border-r border-border bg-panel py-3 shadow-xl backdrop-blur transition-[width] duration-200 ease-out lg:block" style={{ width: foldersExpanded ? 220 : 56 }} onMouseEnter={() => setFoldersExpanded(true)} onMouseLeave={() => setFoldersExpanded(false)} data-testid="inbox-folders">
+      <div className={cn("relative grid h-[calc(100vh-11.5rem)] min-h-[520px] overflow-hidden rounded-xl border border-border bg-panel md:grid-cols-[320px_1fr]", foldersExpanded ? "lg:grid-cols-[220px_360px_1fr]" : "lg:grid-cols-[56px_360px_1fr]")}>
+        <aside className="relative z-30 hidden h-full w-full overflow-hidden border-r border-border bg-panel py-3 transition-colors duration-200 lg:block" onMouseEnter={() => setFoldersExpanded(true)} onMouseLeave={() => setFoldersExpanded(false)} data-testid="inbox-folders">
           {FOLDERS.map((f) => (
             <button
               key={f.key}
