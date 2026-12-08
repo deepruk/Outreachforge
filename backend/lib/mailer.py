@@ -81,12 +81,11 @@ def build_html(body: str, msg_id: str, base_url: str, track_opens: bool, track_c
             unsubscribe_url = base_url.rstrip("/") + unsubscribe_url
         normalized = normalized[:unsubscribe_match.start()].rstrip()
         unsubscribe_button = (
-            '<div style="margin-top:22px;padding-top:14px;border-top:1px solid #e5e7eb;'
-            'font-family:Arial,sans-serif;font-size:12px;color:#6b7280;">'
+            '<div style="margin-top:12px;font-family:Arial,sans-serif;font-size:10px;'
+            'line-height:1.4;color:#9ca3af;">'
             '<a href="' + html.escape(unsubscribe_url, quote=True) + '" '
-            'style="display:inline-block;padding:6px 11px;background:#f3f4f6;color:#374151;'
-            'text-decoration:none;border:1px solid #d1d5db;border-radius:4px;font-size:11px;'
-            'font-weight:600;">Unsubscribe</a></div>'
+            'style="color:#9ca3af;text-decoration:underline;font-size:10px;'
+            'font-weight:400;">Unsubscribe</a></div>'
         )
     escaped = html.escape(normalized)
 
