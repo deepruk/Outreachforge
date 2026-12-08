@@ -255,8 +255,8 @@ export default function AppShell({ children, wide }: { children: ReactNode; wide
           <SideNav user={me.data} unread={unread} senders={senderList} onNavigate={() => setOpen(false)} />
         </SheetContent>
       </Sheet>
-      <div className="lg:pl-16">
-        <header className="sticky top-0 z-40 -ml-16 flex h-14 items-center gap-3 border-b border-border bg-background/95 pl-4 pr-4 backdrop-blur-xl sm:pr-6">
+      <div className={cn("transition-[padding-left] duration-300 ease-in-out", sidebarExpanded ? "lg:pl-60" : "lg:pl-16")}>
+        <header className={cn("sticky top-0 z-40 flex h-14", sidebarExpanded ? "lg:-ml-60" : "lg:-ml-16")} items-center gap-3 border-b border-border bg-background/95 pl-4 pr-4 backdrop-blur-xl sm:pr-6">
           <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setOpen(true)} data-testid="mobile-nav-button"><Menu className="size-5" /></Button>
           <Logo to="/dashboard" className="shrink-0" />
           <div className="ml-auto flex items-center gap-1.5">
