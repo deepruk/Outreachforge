@@ -121,16 +121,35 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
     qc.invalidateQueries({ queryKey: ["campaign", campaign.id] });
     qc.invalidateQueries({ queryKey: ["campaigns"] });
   };
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
   const imp = useMutation({
-    mutationFn: (list: LeadIn[]) => apiPost<LeadImportResult>(`/campaigns/${campaign.id}/leads`, { leads: list }),
+    mutationFn: async (list: LeadIn[]) => {
+      const batchSize = 1000;
+      let added = 0;
+      let skipped = 0;
+      setImportProgress({ done: 0, total: list.length });
+      for (let offset = 0; offset < list.length; offset += batchSize) {
+        const batch = list.slice(offset, offset + batchSize);
+        const result = await apiPost<LeadImportResult>(`/campaigns/${campaign.id}/leads`, { leads: batch });
+        added += result.added;
+        skipped += result.skipped;
+        setImportProgress({ done: Math.min(offset + batch.length, list.length), total: list.length });
+      }
+      return { added, skipped };
+    },
     onSuccess: (r) => {
       toast.success(`${r.added} leads added${r.skipped ? `, ${r.skipped} duplicates skipped` : ""}`);
       setPreview(null);
       setManual(false);
       setOne({ email: "", first_name: "", last_name: "", company: "", title: "", timezone: "", custom: {} });
+      setImportProgress(null);
       refresh();
     },
-    onError: (e) => toast.error(errMsg(e)),
+    onError: (e) => {
+      setImportProgress(null);
+      toast.error(`Import stopped. Any completed batches were saved. ${errMsg(e)}`);
+      refresh();
+    },
   });
   const del = useMutation({
     mutationFn: (id: string) => apiDelete(`/campaigns/${campaign.id}/leads/${id}`),
@@ -187,6 +206,18 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
           <Button onClick={() => fileRef.current?.click()} data-testid="csv-upload-button"><Upload className="size-4" />Upload CSV</Button>
         </div>
       </div>
+
+      {importProgress && (
+        <div className="rounded-lg border border-cyan-500/20 bg-cyan-500/5 p-3" role="status" aria-live="polite">
+          <div className="mb-2 flex items-center justify-between text-xs">
+            <span className="font-medium text-foreground">Importing leads in safe batches…</span>
+            <span className="font-mono text-muted-foreground">{importProgress.done.toLocaleString()} / {importProgress.total.toLocaleString()}</span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+            <div className="h-full rounded-full bg-cyan-400 transition-[width] duration-200" style={{ width: `${Math.round(importProgress.done / Math.max(importProgress.total, 1) * 100)}%` }} />
+          </div>
+        </div>
+      )}
 
       <Panel
         title={<span>Leads <span className="ml-1 font-mono text-xs text-muted-foreground">{rows.length}</span></span>}
