@@ -246,7 +246,7 @@ export default function AppShell({ children, wide }: { children: ReactNode; wide
   const current = ALL_NAV.find((n) => loc.pathname.startsWith(n.to));
   return (
     <div className="min-h-screen bg-background">
-      <aside className={cn("fixed top-14 bottom-0 left-0 z-30 hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-150 ease-out will-change-[width] lg:block", sidebarExpanded ? "w-60" : "w-16")} onMouseEnter={() => setSidebarExpanded(true)} onMouseLeave={() => setSidebarExpanded(false)} data-testid="app-sidebar">
+      <aside className={cn("fixed top-14 bottom-0 left-0 z-30 hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-300 ease-in-out will-change-[width] lg:block", sidebarExpanded ? "w-60" : "w-16")} onMouseEnter={() => setSidebarExpanded(true)} onMouseLeave={() => setSidebarExpanded(false)} data-testid="app-sidebar">
         <SideNav user={me.data} unread={unread} senders={senderList} expanded={sidebarExpanded} showBrand={false} />
       </aside>
       <Sheet open={open} onOpenChange={setOpen}>
@@ -259,25 +259,9 @@ export default function AppShell({ children, wide }: { children: ReactNode; wide
         <header className="sticky top-0 z-40 -ml-16 flex h-14 items-center gap-3 border-b border-border bg-background/95 pl-4 pr-4 backdrop-blur-xl sm:pr-6">
           <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setOpen(true)} data-testid="mobile-nav-button"><Menu className="size-5" /></Button>
           <Logo to="/dashboard" className="shrink-0" />
-          <div className="hidden items-center gap-1.5 text-sm md:flex">
-            <span className="text-muted-foreground">Workspace</span>
-            <span className="text-muted-foreground/50">/</span>
-            <span className="font-medium text-foreground" data-testid="breadcrumb-current">{current?.label ?? "Home"}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setPalette(true)}
-            className="ml-auto flex h-8 w-full max-w-64 items-center gap-2 rounded-md border border-border bg-panel px-2.5 text-sm text-muted-foreground transition-colors hover:border-input hover:text-foreground md:ml-6"
-            data-testid="command-palette-trigger"
-          >
-            <Search className="size-3.5" /><span className="flex-1 text-left">Search…</span>
-            <kbd className="rounded border border-border bg-secondary px-1.5 font-mono text-[10px]">⌘K</kbd>
-          </button>
           <div className="ml-auto flex items-center gap-1.5">
-            <span className="mr-1 hidden items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300 xl:flex" data-testid="engine-status">
-              <span className="relative flex size-1.5"><span className="absolute inline-flex size-full rounded-full bg-emerald-400 animate-ping-slow" /><span className="relative inline-flex size-1.5 rounded-full bg-emerald-400" /></span>
-              Engine online
-            </span>
+            <button type="button" onClick={() => setPalette(true)} className="mr-2 flex h-8 w-44 items-center gap-2 rounded-md border border-border bg-panel px-2.5 text-sm text-muted-foreground transition-colors duration-200 hover:border-input hover:text-foreground sm:w-56" data-testid="command-palette-trigger"><Search className="size-3.5" /><span className="flex-1 text-left">Search…</span><kbd className="rounded border border-border bg-secondary px-1.5 font-mono text-[10px]">⌘K</kbd></button>
+     </span>
             <ThemeToggle />
             {me.isSuccess && <NotificationBell />}
             <DropdownMenu>
