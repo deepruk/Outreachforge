@@ -8,7 +8,7 @@ from lib.db import db
 from lib.engine import base_url, deliver, sync_user
 from lib.util import new_id, now
 from models.schemas import (
-    InboxCounts, ReplyIn, SyncResult, ThreadDetail, ThreadMessage, ThreadOut, ThreadUpdate,
+    ComposeEmailIn, InboxCounts, ReplyIn, SyncResult, ThreadDetail, ThreadMessage, ThreadOut, ThreadUpdate,
 )
 
 router = APIRouter(prefix="/inbox", tags=["inbox"])
@@ -103,6 +103,41 @@ async def update_thread(tid: str, body: ThreadUpdate, user: dict = Depends(curre
     if upd:
         await db.threads.update_one({"id": tid}, {"$set": upd})
     return (await _enrich([await _get(user, tid)]))[0]
+
+
+@router.post("/compose", response_model=ThreadOut)
+async def compose(body: ComposeEmailIn, user: dict = Depends(current_user)):
+    sender = await db.senders.find_one(
+        {"id": body.sender_id, "user_id": user["id"], "status": "active"}, {"_id": 0}
+    )
+    if not sender:
+        raise HTTPException(status_code=400, detail="Select an active connected sender inbox")
+    recipient = str(body.to_email).strip().lower()
+    subject = body.subject.strip()
+    tracking_id = new_id()
+    html = mailer.build_html(body.body, tracking_id, base_url(), body.track_opens, False)
+    try:
+        mid = await deliver(sender, recipient, subject, html, body.body, None)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Could not send: {str(e)[:200]}")
+    at = now()
+    tid = new_id()
+    thread = {
+        "id": tid, "user_id": user["id"], "lead_id": "", "campaign_id": "",
+        "sender_id": sender["id"], "contact_email": recipient,
+        "contact_name": recipient, "company": "", "subject": subject,
+        "snippet": "You: " + " ".join(body.body.split())[:150], "last_at": at,
+        "unread": False, "label": "none",
+    }
+    await db.threads.insert_one(thread)
+    await db.thread_messages.insert_one({
+        "id": tracking_id, "user_id": user["id"], "thread_id": tid, "direction": "out",
+        "from_email": sender["email"], "to_email": recipient, "subject": subject,
+        "body": body.body, "at": at, "message_id": mid, "kind": "manual",
+        "opened_at": None, "open_count": 0, "last_opened_at": None,
+        "tracking_enabled": body.track_opens,
+    })
+    return (await _enrich([thread]))[0]
 
 
 @router.post("/threads/{tid}/reply", response_model=ThreadMessage)
