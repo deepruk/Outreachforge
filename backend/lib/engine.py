@@ -591,6 +591,32 @@ async def _sync_sender_unlocked(sender: dict) -> int:
                 ]
                 lead = matching[0] if matching else recent[0]
         if not lead:
+            # Replies to manually composed inbox emails have no campaign lead.
+            # Match them to the standalone conversation created by /inbox/compose.
+            incoming_subject = " ".join((m.get("subject") or "").strip().split()).lower()
+            def clean_subject(value: str) -> str:
+                value = " ".join((value or "").strip().split()).lower()
+                while value.startswith(("re:", "fw:", "fwd:")):
+                    value = value.split(":", 1)[1].strip()
+                return value
+            candidates = await db.threads.find(
+                {"user_id": uid, "sender_id": sender["id"], "contact_email": m["from_email"].lower(), "lead_id": ""},
+                {"_id": 0},
+            ).sort("last_at", -1).to_list(20)
+            thread = next((t for t in candidates if clean_subject(t.get("subject", "")) == clean_subject(incoming_subject)), None)
+            if thread and not await db.thread_messages.find_one({"user_id": uid, "message_id": m.get("message_id")}):
+                body = mailer.strip_quoted(m["body"])
+                at = m.get("at") or now()
+                await db.thread_messages.insert_one({
+                    "id": new_id(), "user_id": uid, "thread_id": thread["id"], "direction": "in",
+                    "from_email": m["from_email"], "to_email": sender["email"],
+                    "subject": m.get("subject") or thread["subject"], "body": body, "at": at,
+                    "message_id": m.get("message_id"), "kind": "reply",
+                })
+                await db.threads.update_one({"id": thread["id"]}, {"$set": {
+                    "last_at": at, "snippet": " ".join(body.split())[:160], "unread": True,
+                }})
+                count += 1
             continue
         body = mailer.strip_quoted(m["body"])
         normalized_subject = " ".join((m.get("subject") or "").strip().split())
