@@ -223,7 +223,7 @@ export function PageHeader({ title, subtitle, actions, eyebrow }: { title: strin
 
 export default function AppShell({ children, wide }: { children: ReactNode; wide?: boolean }) {
   const [open, setOpen] = useState(false);
-  const [sidebarExpanded, setSidebarExpanded] = useState(false);
+  const sidebarExpanded = true;
   const [palette, setPalette] = useState(false);
   const loc = useLocation();
   const navigate = useNavigate();
@@ -246,7 +246,7 @@ export default function AppShell({ children, wide }: { children: ReactNode; wide
   const current = ALL_NAV.find((n) => loc.pathname.startsWith(n.to));
   return (
     <div className="min-h-screen bg-background">
-      <aside className={cn("fixed top-14 bottom-0 left-0 z-30 hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-300 ease-in-out will-change-[width] lg:block", sidebarExpanded ? "w-60" : "w-16")} onMouseEnter={() => setSidebarExpanded(true)} onMouseLeave={() => setSidebarExpanded(false)} data-testid="app-sidebar">
+      <aside className={cn("fixed top-14 bottom-0 left-0 z-30 hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-300 ease-in-out will-change-[width] lg:block", sidebarExpanded ? "w-60" : "w-16")} data-testid="app-sidebar">
         <SideNav user={me.data} unread={unread} senders={senderList} expanded={sidebarExpanded} showBrand={false} />
       </aside>
       <Sheet open={open} onOpenChange={setOpen}>
