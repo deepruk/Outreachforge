@@ -246,7 +246,7 @@ export default function AppShell({ children, wide }: { children: ReactNode; wide
   const current = ALL_NAV.find((n) => loc.pathname.startsWith(n.to));
   return (
     <div className="min-h-screen bg-background">
-      <aside className={cn("fixed inset-x-0 top-14 bottom-0 left-0 z-30 hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-150 ease-out will-change-[width] lg:block", sidebarExpanded ? "w-60" : "w-16")} onMouseEnter={() => setSidebarExpanded(true)} onMouseLeave={() => setSidebarExpanded(false)} data-testid="app-sidebar">
+      <aside className={cn("fixed top-14 bottom-0 left-0 z-30 hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-150 ease-out will-change-[width] lg:block", sidebarExpanded ? "w-60" : "w-16")} onMouseEnter={() => setSidebarExpanded(true)} onMouseLeave={() => setSidebarExpanded(false)} data-testid="app-sidebar">
         <SideNav user={me.data} unread={unread} senders={senderList} expanded={sidebarExpanded} showBrand={false} />
       </aside>
       <Sheet open={open} onOpenChange={setOpen}>
@@ -256,7 +256,7 @@ export default function AppShell({ children, wide }: { children: ReactNode; wide
         </SheetContent>
       </Sheet>
       <div className="lg:pl-16">
-        <header className="sticky top-0 z-40 -ml-16 flex h-14 items-center gap-3 border-b border-border bg-background/95 pl-20 pr-4 backdrop-blur-xl sm:pr-6">
+        <header className="sticky top-0 z-40 -ml-16 flex h-14 items-center gap-3 border-b border-border bg-background/95 pl-4 pr-4 backdrop-blur-xl sm:pr-6">
           <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setOpen(true)} data-testid="mobile-nav-button"><Menu className="size-5" /></Button>
           <Logo to="/dashboard" className="shrink-0" />
           <div className="hidden items-center gap-1.5 text-sm md:flex">
