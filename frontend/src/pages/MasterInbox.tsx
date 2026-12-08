@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Ban, BadgeCheck, Building2, CalendarCheck, CircleDot, Clock3, Inbox, Loader2, Mail, MailOpen, RefreshCw, Search, Send, UserX } from "lucide-react";
 import { toast } from "sonner";
 import { apiGet, apiPatch, apiPost } from "@/lib/api";
-import type { InboxCounts, SyncResult, Thread, ThreadDetail, ThreadLabel, ThreadMessage } from "@/lib/types";
+import type { InboxCounts, Sender, SyncResult, Thread, ThreadDetail, ThreadLabel, ThreadMessage } from "@/lib/types";
 import { THREAD_LABEL, errMsg, timeAgo } from "@/lib/format";
 import AppShell from "@/components/AppShell";
 import { Pill } from "@/components/ui-kit";
@@ -56,6 +56,13 @@ export default function MasterInbox() {
   const [q, setQ] = useState("");
   const [reply, setReply] = useState("");
   const [trackReplyOpens, setTrackReplyOpens] = useState(false);
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [composeTo, setComposeTo] = useState("");
+  const [composeSubject, setComposeSubject] = useState("");
+  const [composeBody, setComposeBody] = useState("");
+  const [composeSender, setComposeSender] = useState("");
+  const [composeTrack, setComposeTrack] = useState(false);
+  const senders = useQuery({ queryKey: ["senders"], queryFn: () => apiGet<Sender[]>("/senders") });
   const counts = useQuery({ queryKey: ["inbox-counts"], queryFn: () => apiGet<InboxCounts>("/inbox/counts") });
   const threads = useQuery({
     queryKey: ["threads", folder, q],
@@ -90,6 +97,11 @@ export default function MasterInbox() {
     onSuccess: () => { setReply(""); qc.invalidateQueries({ queryKey: ["thread", selected] }); invalidate(); toast.success("Reply sent"); },
     onError: (e) => toast.error(errMsg(e)),
   });
+  const compose = useMutation({
+    mutationFn: () => apiPost<Thread>("/inbox/compose", { sender_id: composeSender, to_email: composeTo, subject: composeSubject, body: composeBody, track_opens: composeTrack }),
+    onSuccess: (t) => { setComposeOpen(false); setComposeTo(""); setComposeSubject(""); setComposeBody(""); setComposeTrack(false); invalidate(); select(t.id); toast.success("Email sent and added to Master Inbox"); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
   const sync = useMutation({
     mutationFn: () => apiPost<SyncResult>("/inbox/sync"),
     onSuccess: (r) => {
@@ -119,10 +131,27 @@ export default function MasterInbox() {
           <h1 className="font-heading text-2xl font-bold text-foreground sm:text-[28px]" data-testid="page-title">Master Inbox</h1>
           <p className="mt-1 text-sm text-muted-foreground">Every reply from every sender account, in one place.</p>
         </div>
+        <div className="flex items-center gap-2">
+        <Button onClick={() => { setComposeSender(senders.data?.find(s => s.status === "active")?.id ?? ""); setComposeOpen(true); }} data-testid="inbox-compose-button"><Mail className="size-4" /> New Email</Button>
         <Button variant="outline" onClick={() => sync.mutate()} disabled={sync.isPending} data-testid="inbox-sync-button">
           <RefreshCw className={cn("size-4", sync.isPending && "animate-spin")} /> Sync inboxes
         </Button>
+        </div>
       </div>
+
+      {composeOpen && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Compose new email">
+        <form onSubmit={(e) => { e.preventDefault(); if (composeTo.trim() && composeSubject.trim() && composeBody.trim() && composeSender) compose.mutate(); }} className="w-full max-w-xl space-y-3 rounded-xl border border-border bg-panel p-5 shadow-2xl">
+          <div className="flex items-center justify-between"><h2 className="text-lg font-semibold">New Email</h2><Button type="button" variant="ghost" size="sm" onClick={() => setComposeOpen(false)}>Close</Button></div>
+          <label className="block space-y-1 text-xs text-muted-foreground">From
+            <Select value={composeSender} onValueChange={setComposeSender}><SelectTrigger className="w-full"><SelectValue placeholder="Choose sender inbox">{(v) => senders.data?.find(s => s.id === v)?.email}</SelectValue></SelectTrigger><SelectContent>{(senders.data ?? []).filter(s => s.status === "active").map(s => <SelectItem key={s.id} value={s.id}>{s.email}</SelectItem>)}</SelectContent></Select>
+          </label>
+          <label className="block space-y-1 text-xs text-muted-foreground">To<Input type="email" required value={composeTo} onChange={e => setComposeTo(e.target.value)} placeholder="recipient@example.com" /></label>
+          <label className="block space-y-1 text-xs text-muted-foreground">Subject<Input required value={composeSubject} onChange={e => setComposeSubject(e.target.value)} placeholder="Email subject" /></label>
+          <label className="block space-y-1 text-xs text-muted-foreground">Message<Textarea required value={composeBody} onChange={e => setComposeBody(e.target.value)} rows={8} placeholder="Write your email..." /></label>
+          <label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={composeTrack} onChange={e => setComposeTrack(e.target.checked)} className="accent-blue-500" /> Track email opens</label>
+          <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setComposeOpen(false)}>Cancel</Button><Button type="submit" disabled={compose.isPending || !composeSender || !composeTo.trim() || !composeSubject.trim() || !composeBody.trim()}>{compose.isPending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} Send email</Button></div>
+        </form>
+      </div>}
 
       <div className={cn("relative grid h-[calc(100vh-11.5rem)] min-h-[520px] overflow-hidden rounded-xl border border-border bg-panel md:grid-cols-[320px_1fr]", foldersExpanded ? "lg:grid-cols-[220px_360px_1fr]" : "lg:grid-cols-[56px_360px_1fr]")}>
         <aside className="relative z-30 hidden h-full w-full overflow-hidden border-r border-border bg-panel py-3 transition-colors duration-200 lg:block" onMouseEnter={() => setFoldersExpanded(true)} onMouseLeave={() => setFoldersExpanded(false)} data-testid="inbox-folders">
