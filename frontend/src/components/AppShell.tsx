@@ -76,13 +76,13 @@ const GROUPS = [
 ];
 const ALL_NAV = GROUPS.flatMap((g) => g.items);
 
-function SideNav({ user, unread, senders, onNavigate, expanded = true }: { user?: User; unread: number; senders: Sender[]; onNavigate?: () => void; expanded?: boolean }) {
+function SideNav({ user, unread, senders, onNavigate, expanded = true, showBrand = true }: { user?: User; unread: number; senders: Sender[]; onNavigate?: () => void; expanded?: boolean; showBrand?: boolean }) {
   const navigate = useNavigate();
   const cap = senders.reduce((a, s) => a + s.effective_limit, 0);
   const used = senders.reduce((a, s) => a + s.sent_today, 0);
   return (
     <div className="flex h-full flex-col">
-      <div className={cn("pb-3 pt-5 transition-all", expanded ? "px-4" : "px-3")}><Logo to="/dashboard" className={cn(!expanded && "[&>span:last-child]:hidden")} /></div>
+      {showBrand && <div className={cn("pb-3 pt-5 transition-all", expanded ? "px-4" : "px-3")}><Logo to="/dashboard" className={cn(!expanded && "[&>span:last-child]:hidden")} /></div>}
       <div className={cn("transition-all", expanded ? "px-3" : "px-2")}>
         <button type="button" onClick={() => { navigate("/settings"); onNavigate?.(); }} aria-label="Open workspace and account settings" className={cn("group flex w-full items-center rounded-lg border border-border bg-panel py-2 text-left transition-colors hover:border-primary/40 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary", expanded ? "gap-2.5 px-2.5" : "justify-center px-1")} data-testid="workspace-switcher">
           <span className="grid size-7 place-items-center rounded-md bg-gradient-to-br from-zinc-700 to-zinc-900 text-[11px] font-bold text-white">
@@ -246,8 +246,8 @@ export default function AppShell({ children, wide }: { children: ReactNode; wide
   const current = ALL_NAV.find((n) => loc.pathname.startsWith(n.to));
   return (
     <div className="min-h-screen bg-background">
-      <aside className={cn("fixed inset-y-0 left-0 z-30 hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-150 ease-out will-change-[width] lg:block", sidebarExpanded ? "w-60" : "w-16")} onMouseEnter={() => setSidebarExpanded(true)} onMouseLeave={() => setSidebarExpanded(false)} data-testid="app-sidebar">
-        <SideNav user={me.data} unread={unread} senders={senderList} expanded={sidebarExpanded} />
+      <aside className={cn("fixed inset-x-0 top-14 bottom-0 left-0 z-30 hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-150 ease-out will-change-[width] lg:block", sidebarExpanded ? "w-60" : "w-16")} onMouseEnter={() => setSidebarExpanded(true)} onMouseLeave={() => setSidebarExpanded(false)} data-testid="app-sidebar">
+        <SideNav user={me.data} unread={unread} senders={senderList} expanded={sidebarExpanded} showBrand={false} />
       </aside>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="left" className="w-64 bg-sidebar p-0">
@@ -256,8 +256,9 @@ export default function AppShell({ children, wide }: { children: ReactNode; wide
         </SheetContent>
       </Sheet>
       <div className="lg:pl-16">
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-border bg-background/75 px-4 backdrop-blur-xl sm:px-6">
+        <header className="sticky top-0 z-40 -ml-16 flex h-14 items-center gap-3 border-b border-border bg-background/95 pl-20 pr-4 backdrop-blur-xl sm:pr-6">
           <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setOpen(true)} data-testid="mobile-nav-button"><Menu className="size-5" /></Button>
+          <Logo to="/dashboard" className="shrink-0" />
           <div className="hidden items-center gap-1.5 text-sm md:flex">
             <span className="text-muted-foreground">Workspace</span>
             <span className="text-muted-foreground/50">/</span>
