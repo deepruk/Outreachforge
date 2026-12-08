@@ -1309,7 +1309,20 @@ const TIMEZONES = Array.from(new Set([
   "Asia/Singapore", "Asia/Hong_Kong", "Asia/Tokyo", "Australia/Sydney",
   "Pacific/Auckland",
 ])).sort((a, b) => a.localeCompare(b));
-const tzLabel = (z: string) => (z === "UTC" ? "UTC" : z.split("/").pop()!.replace(/_/g, " ") + ` (${z})`);
+const tzLabel = (z: string) => {
+  if (z === "America/New_York" || z === "US/Eastern") return "Eastern Time (US) — EST/EDT (New York)";
+  if (z === "America/Toronto" || z === "America/Montreal") return "Eastern Time (Canada) — EST/EDT";
+  return z === "UTC" ? "UTC" : z.split("/").pop()!.replace(/_/g, " ") + ` (${z})`;
+};
+const tzSearchText = (z: string) => {
+  const aliases: Record<string, string> = {
+    "America/New_York": "eastern eastern time us east coast est edt new york",
+    "US/Eastern": "eastern eastern time us east coast est edt new york",
+    "America/Toronto": "eastern eastern time canada est edt toronto",
+    "America/Montreal": "eastern eastern time canada est edt montreal",
+  };
+  return `${z} ${tzLabel(z)} ${aliases[z] ?? ""}`.toLowerCase();
+};
 
 export function SettingsTab({ campaign }: { campaign: Campaign }) {
   const qc = useQueryClient();
@@ -1457,7 +1470,7 @@ export function SettingsTab({ campaign }: { campaign: Campaign }) {
                   <div className="max-h-64 overflow-y-auto overscroll-contain">
                     {TIMEZONES.filter((z) => {
                       const q = timezoneSearch.trim().toLowerCase();
-                      return !q || z.toLowerCase().includes(q) || tzLabel(z).toLowerCase().includes(q);
+                      return !q || tzSearchText(z).includes(q);
                     }).map((z) => (
                       <button key={z} type="button" onClick={() => { setS({ ...s, timezone: z }); setTimezoneSearch(""); setTimezoneOpen(false); }}
                         className={cn("flex w-full items-center rounded-md px-2.5 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground", s.timezone === z && "bg-accent/60 text-accent-foreground")}>
@@ -1467,7 +1480,7 @@ export function SettingsTab({ campaign }: { campaign: Campaign }) {
                     ))}
                     {TIMEZONES.every((z) => {
                       const q = timezoneSearch.trim().toLowerCase();
-                      return q && !z.toLowerCase().includes(q) && !tzLabel(z).toLowerCase().includes(q);
+                      return q && !tzSearchText(z).includes(q);
                     }) && <p className="px-2 py-4 text-center text-xs text-muted-foreground">No matching time zones</p>}
                   </div>
                 </PopoverContent>
