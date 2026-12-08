@@ -241,7 +241,7 @@ export default function AppShell({ children, wide }: { children: ReactNode; wide
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="left" className="w-64 bg-sidebar p-0">
           <SheetTitle className="sr-only">Navigation</SheetTitle>
-          <SideNav user={me.data} unread={unread} senders={senderList} onNavigate={() => setOpen(false)} />
+          <SideNav unread={unread} senders={senderList} onNavigate={() => setOpen(false)} />
         </SheetContent>
       </Sheet>
       <div className={cn("transition-[padding-left] duration-300 ease-in-out", sidebarExpanded ? "lg:pl-60" : "lg:pl-16")}>
