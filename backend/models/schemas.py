@@ -340,6 +340,14 @@ class ReplyIn(BaseModel):
     track_opens: bool = False
 
 
+class ComposeEmailIn(BaseModel):
+    sender_id: str = Field(min_length=1, max_length=200)
+    to_email: EmailStr
+    subject: str = Field(min_length=1, max_length=998)
+    body: str = Field(min_length=1, max_length=20000)
+    track_opens: bool = False
+
+
 class InboxCounts(BaseModel):
     all: int = 0
     unread: int = 0
