@@ -3,7 +3,7 @@ import { Link, NavLink, Navigate, useLocation, useNavigate } from "react-router-
 import { useQuery } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
 import {
-  Activity, BarChart3, BookOpen, BriefcaseBusiness, ChevronDown, ChevronsUpDown, CornerDownLeft, Inbox, LayoutDashboard, LifeBuoy, Linkedin, LogOut,
+  Activity, BarChart3, BookOpen, BriefcaseBusiness, ChevronDown, CornerDownLeft, Inbox, LayoutDashboard, LifeBuoy, Linkedin, LogOut,
   Mail, Menu, Moon, Plus, PlugZap, Search, Send, Server, Settings as SettingsIcon, Sun, Upload, User as UserIcon, WandSparkles,
 } from "lucide-react";
 import { ApiError, apiGet } from "@/lib/api";
@@ -76,24 +76,13 @@ const GROUPS = [
 ];
 const ALL_NAV = GROUPS.flatMap((g) => g.items);
 
-function SideNav({ user, unread, senders, onNavigate, expanded = true, showBrand = true }: { user?: User; unread: number; senders: Sender[]; onNavigate?: () => void; expanded?: boolean; showBrand?: boolean }) {
+function SideNav({ unread, senders, onNavigate, expanded = true, showBrand = true }: { unread: number; senders: Sender[]; onNavigate?: () => void; expanded?: boolean; showBrand?: boolean }) {
   const navigate = useNavigate();
   const cap = senders.reduce((a, s) => a + s.effective_limit, 0);
   const used = senders.reduce((a, s) => a + s.sent_today, 0);
   return (
     <div className="flex h-full flex-col">
       {showBrand && <div className={cn("pb-3 pt-5 transition-all", expanded ? "px-4" : "px-3")}><Logo to="/dashboard" className={cn(!expanded && "[&>span:last-child]:hidden")} /></div>}
-      <div className={cn("transition-all", expanded ? "px-3" : "px-2")}>
-        <button type="button" onClick={() => { navigate("/settings"); onNavigate?.(); }} aria-label="Open workspace and account settings" className={cn("group flex w-full items-center rounded-lg border border-border bg-panel py-2 text-left transition-colors hover:border-primary/40 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary", expanded ? "gap-2.5 px-2.5" : "justify-center px-1")} data-testid="workspace-switcher">
-          <span className="grid size-7 place-items-center rounded-md bg-gradient-to-br from-zinc-700 to-zinc-900 text-[11px] font-bold text-white">
-            {(user?.name ?? "W").slice(0, 1).toUpperCase()}
-          </span>
-          <div className={cn("min-w-0 flex-1", !expanded && "hidden")}>
-            <p className="truncate text-[13px] font-medium text-foreground">{user ? `${user.name.split(" ")[0]}'s workspace` : "Workspace"}</p>
-          </div>
-          {expanded && <ChevronsUpDown className="size-3.5 text-muted-foreground transition-colors group-hover:text-foreground" />}
-        </button>
-      </div>
       <nav className={cn("mt-4 flex-1 space-y-5 overflow-y-auto scroll-thin", expanded ? "px-3" : "px-2")}>
         {GROUPS.map((g) => (
           <div key={g.title}>
@@ -247,7 +236,7 @@ export default function AppShell({ children, wide }: { children: ReactNode; wide
   return (
     <div className="min-h-screen bg-background">
       <aside className={cn("fixed top-14 bottom-0 left-0 z-30 hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-300 ease-in-out will-change-[width] lg:block", sidebarExpanded ? "w-60" : "w-16")} data-testid="app-sidebar">
-        <SideNav user={me.data} unread={unread} senders={senderList} expanded={sidebarExpanded} showBrand={false} />
+        <SideNav unread={unread} senders={senderList} expanded={sidebarExpanded} showBrand={false} />
       </aside>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="left" className="w-64 bg-sidebar p-0">
