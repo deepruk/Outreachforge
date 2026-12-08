@@ -261,7 +261,6 @@ export default function AppShell({ children, wide }: { children: ReactNode; wide
           <Logo to="/dashboard" className="shrink-0" />
           <div className="ml-auto flex items-center gap-1.5">
             <button type="button" onClick={() => setPalette(true)} className="mr-2 flex h-8 w-44 items-center gap-2 rounded-md border border-border bg-panel px-2.5 text-sm text-muted-foreground transition-colors duration-200 hover:border-input hover:text-foreground sm:w-56" data-testid="command-palette-trigger"><Search className="size-3.5" /><span className="flex-1 text-left">Search…</span><kbd className="rounded border border-border bg-secondary px-1.5 font-mono text-[10px]">⌘K</kbd></button>
-     </span>
             <ThemeToggle />
             {me.isSuccess && <NotificationBell />}
             <DropdownMenu>
