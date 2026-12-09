@@ -193,6 +193,52 @@ async def put_pipeline(pipeline: str, stages: list[StageBody], user: dict = Depe
     return rows
 
 
+async def sync_new_outreach_leads_to_crm(user_id: str, leads: list[dict]) -> int:
+    """Idempotently create CRM lead and contact records for newly imported campaign leads."""
+    pipeline_row = await db.crm_pipeline_settings.find_one(
+        {"user_id": user_id, "pipeline": "leads"}, {"_id": 0}
+    )
+    stages = pipeline_row.get("stages", PIPELINES["leads"]) if pipeline_row else PIPELINES["leads"]
+    if not stages:
+        stages = PIPELINES["leads"]
+    default_stage = stages[0]
+    imported = 0
+    for lead in leads:
+        source_id = lead.get("id")
+        if not source_id:
+            continue
+        email = (lead.get("email") or "").strip().lower()
+        full_name = f"{lead.get('first_name', '')} {lead.get('last_name', '')}".strip() or email
+        timestamp = now()
+        row = {
+            "id": new_id(), "user_id": user_id, "name": full_name, "email": email,
+            "company_name": lead.get("company", ""), "title": lead.get("title", ""),
+            "source": "outreach_campaign", "source_lead_id": source_id,
+            "campaign_id": lead.get("campaign_id"), "outreach_status": lead.get("status"),
+            "stage_id": default_stage["id"], "stage_name": default_stage["name"],
+            "stage_kind": default_stage.get("kind", "open"),
+            "stage_source": "outreach_sync", "created_at": timestamp, "updated_at": timestamp,
+        }
+        result = await db.crm_leads.update_one(
+            {"user_id": user_id, "source": "outreach_campaign", "source_lead_id": source_id},
+            {"$setOnInsert": row}, upsert=True,
+        )
+        if result.upserted_id:
+            imported += 1
+        if email:
+            await db.crm_contacts.update_one(
+                {"user_id": user_id, "email": email},
+                {"$setOnInsert": {
+                    "id": new_id(), "user_id": user_id, "email": email, "name": full_name,
+                    "company_name": lead.get("company", ""), "title": lead.get("title", ""),
+                    "source": "outreach_campaign", "source_lead_id": source_id,
+                    "created_at": timestamp, "updated_at": timestamp,
+                }},
+                upsert=True,
+            )
+    return imported
+
+
 @router.get("/{resource}")
 async def list_records(resource: str, q: str = Query("", max_length=120), limit: int = Query(100, ge=1, le=500), user: dict = Depends(current_user)):
     collection = RESOURCES.get(resource)
@@ -216,42 +262,13 @@ async def list_records(resource: str, q: str = Query("", max_length=120), limit:
 
 @router.post("/import-outreach-leads")
 async def import_outreach_leads(campaign_id: str | None = None, user: dict = Depends(current_user)):
-    """Copy existing outreach leads into the CRM lead pipeline without changing campaign records."""
+    """Backfill existing outreach leads into CRM; safe to run repeatedly."""
     uid = user["id"]
     flt: dict[str, Any] = {"user_id": uid}
     if campaign_id:
         flt["campaign_id"] = campaign_id
-    imported = 0
-    async for lead in db.leads.find(flt, {"_id": 0}):
-        email = (lead.get("email") or "").strip().lower()
-        full_name = f"{lead.get('first_name', '')} {lead.get('last_name', '')}".strip() or email
-        stages = await get_pipeline("leads", user)
-        row = {
-            "id": new_id(), "user_id": uid, "name": full_name, "email": email,
-            "company_name": lead.get("company", ""), "title": lead.get("title", ""),
-            "source": "outreach_campaign", "source_lead_id": lead["id"],
-            "campaign_id": lead.get("campaign_id"), "outreach_status": lead.get("status"),
-            "stage_id": stages[0]["id"], "stage_name": stages[0]["name"], "stage_kind": stages[0]["kind"],
-            "stage_source": "outreach_sync", "created_at": now(), "updated_at": now(),
-        }
-        result = await db.crm_leads.update_one(
-            {"user_id": uid, "source_lead_id": lead["id"]},
-            {"$setOnInsert": row},
-            upsert=True,
-        )
-        if result.upserted_id:
-            imported += 1
-        if email:
-            await db.crm_contacts.update_one(
-                {"user_id": uid, "email": email},
-                {"$setOnInsert": {
-                    "id": new_id(), "user_id": uid, "email": email, "name": full_name,
-                    "company_name": lead.get("company", ""), "title": lead.get("title", ""),
-                    "source": "outreach_campaign", "source_lead_id": lead["id"],
-                    "created_at": now(), "updated_at": now(),
-                }},
-                upsert=True,
-            )
+    leads = await db.leads.find(flt, {"_id": 0}).to_list(50000)
+    imported = await sync_new_outreach_leads_to_crm(uid, leads)
     return {"imported": imported}
 
 
