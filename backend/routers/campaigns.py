@@ -14,6 +14,7 @@ from lib.util import start_of_today
 from datetime import datetime, time, timedelta
 from lib.stats import PROJ, build_series, build_steps, campaign_totals, totals_from
 from lib.util import new_id, now
+from routers.crm import sync_new_outreach_leads_to_crm
 from models.schemas import (
     AnalyticsOut, CampaignCreate, CampaignLive, CampaignOut, CampaignTestEmailIn, CampaignUpdate, LeadImport, LeadImportResult,
     LeadOut, StatTotals,
@@ -492,6 +493,8 @@ async def import_leads(cid: str, body: LeadImport, user: dict = Depends(current_
         await db.campaigns.update_one({"id": cid}, {"$addToSet": {"custom_fields": {"$each": sorted(fields)}}})
     if docs:
         await db.leads.insert_many(docs)
+        # Keep the CRM Lead pipeline and Contacts in sync with every new campaign import.
+        await sync_new_outreach_leads_to_crm(user["id"], docs)
         if c["status"] == "completed":
             await db.campaigns.update_one({"id": cid}, {"$set": {"status": "paused"}})
     return LeadImportResult(added=len(docs), skipped=skipped)
