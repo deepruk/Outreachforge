@@ -275,7 +275,7 @@ async def import_outreach_leads(campaign_id: str | None = None, user: dict = Dep
     flt: dict[str, Any] = {"user_id": uid}
     if campaign_id:
         flt["campaign_id"] = campaign_id
-    leads = await db.leads.find(flt, {"_id": 0}).to_list(50000)
+    leads = db.leads.find(flt, {"_id": 0}).batch_size(250)
     imported = await sync_new_outreach_leads_to_crm(uid, leads)
     return {"imported": imported}
 
