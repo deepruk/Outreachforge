@@ -193,8 +193,8 @@ async def put_pipeline(pipeline: str, stages: list[StageBody], user: dict = Depe
     return rows
 
 
-async def sync_new_outreach_leads_to_crm(user_id: str, leads: list[dict]) -> int:
-    """Idempotently create CRM lead and contact records for newly imported campaign leads."""
+async def sync_new_outreach_leads_to_crm(user_id: str, leads) -> int:
+    """Idempotently sync leads to CRM, streaming database cursors to bound memory."""
     pipeline_row = await db.crm_pipeline_settings.find_one(
         {"user_id": user_id, "pipeline": "leads"}, {"_id": 0}
     )
@@ -203,10 +203,12 @@ async def sync_new_outreach_leads_to_crm(user_id: str, leads: list[dict]) -> int
         stages = PIPELINES["leads"]
     default_stage = stages[0]
     imported = 0
-    for lead in leads:
+
+    async def sync_one(lead: dict) -> None:
+        nonlocal imported
         source_id = lead.get("id")
         if not source_id:
-            continue
+            return
         email = (lead.get("email") or "").strip().lower()
         full_name = f"{lead.get('first_name', '')} {lead.get('last_name', '')}".strip() or email
         timestamp = now()
@@ -236,8 +238,14 @@ async def sync_new_outreach_leads_to_crm(user_id: str, leads: list[dict]) -> int
                 }},
                 upsert=True,
             )
-    return imported
 
+    if hasattr(leads, "__aiter__"):
+        async for lead in leads:
+            await sync_one(lead)
+    else:
+        for lead in leads:
+            await sync_one(lead)
+    return imported
 
 @router.get("/{resource}")
 async def list_records(resource: str, q: str = Query("", max_length=120), limit: int = Query(100, ge=1, le=500), user: dict = Depends(current_user)):
