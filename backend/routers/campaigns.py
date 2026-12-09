@@ -205,9 +205,9 @@ async def launch(cid: str, user: dict = Depends(current_user)):
     if not await db.leads.count_documents({"campaign_id": cid, "status": {"$in": ["pending", "in_progress"]}}):
         raise HTTPException(status_code=400, detail="Add leads before launching")
     # Backfill any existing campaign leads too, so launch always leaves CRM in sync.
-    campaign_leads = await db.leads.find(
+    campaign_leads = db.leads.find(
         {"campaign_id": cid, "user_id": user["id"]}, {"_id": 0}
-    ).to_list(50000)
+    ).batch_size(250)
     await sync_new_outreach_leads_to_crm(user["id"], campaign_leads)
     await db.leads.update_many({"campaign_id": cid, "status": "pending", "next_send_at": None}, {"$set": {"next_send_at": now()}})
     await db.campaigns.update_one({"id": cid}, {"$set": {"status": "active", "launched_at": c.get("launched_at") or now()}})
