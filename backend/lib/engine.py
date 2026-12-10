@@ -230,11 +230,47 @@ def bounce_suppression_required(lead: dict, has_bounced_message: bool = False) -
     return lead.get("status") == "bounced" or has_bounced_message
 
 
-async def lead_has_bounced_message(lead_id: str) -> bool:
-    return bool(await db.messages.find_one(
-        {"lead_id": lead_id, "bounced": True},
-        {"_id": 0, "id": 1},
-    ))
+async def suppress_bounced_recipient(user_id: str, email: str, lead_id: str | None = None) -> None:
+    """Persist a workspace-wide hard-bounce suppression and stop every matching sequence."""
+    normalized = (email or "").strip().lower()
+    if not normalized:
+        return
+    email_filter = {"$regex": f"^{re.escape(normalized)}$", "$options": "i"}
+    await db.bounce_suppressions.update_one(
+        {"user_id": user_id, "email": normalized},
+        {"$setOnInsert": {"id": new_id(), "user_id": user_id, "email": normalized, "created_at": now(), "reason": "hard_bounce"}},
+        upsert=True,
+    )
+    await db.leads.update_many(
+        {"user_id": user_id, "email": email_filter},
+        {"$set": {"status": "bounced", "next_send_at": None}},
+    )
+    await db.messages.update_many(
+        {"user_id": user_id, "to_email": email_filter},
+        {"$set": {"bounced": True}},
+    )
+    if lead_id:
+        await db.messages.update_many(
+            {"user_id": user_id, "lead_id": lead_id},
+            {"$set": {"bounced": True}},
+        )
+
+
+async def lead_has_bounced_message(user_id: str, email: str, lead_id: str) -> bool:
+    normalized = (email or "").strip().lower()
+    if not normalized:
+        return False
+    email_filter = {"$regex": f"^{re.escape(normalized)}$", "$options": "i"}
+    if await db.bounce_suppressions.find_one({"user_id": user_id, "email": normalized}, {"_id": 1}):
+        return True
+    if await db.leads.find_one({"user_id": user_id, "email": email_filter, "status": "bounced"}, {"_id": 1}):
+        return True
+    if await db.messages.find_one({
+        "user_id": user_id, "bounced": True,
+        "$or": [{"lead_id": lead_id}, {"to_email": email_filter}],
+    }, {"_id": 1}):
+        return True
+    return bool(await db.bounce_events.find_one({"user_id": user_id, "matched_recipients": normalized}, {"_id": 1}))
 
 
 async def process_campaign(c: dict) -> None:
@@ -295,7 +331,7 @@ async def process_campaign(c: dict) -> None:
         lead = fresh_lead
         # Treat a bounce recorded on ANY earlier step as a hard sequence stop,
         # even if an older/inconsistent lead status still says in_progress.
-        if bounce_suppression_required(lead, await lead_has_bounced_message(lead["id"])):
+        if bounce_suppression_required(lead, await lead_has_bounced_message(c["user_id"], lead["email"], lead["id"])):
             await db.leads.update_one(
                 {"id": lead["id"], "user_id": c["user_id"]},
                 {"$set": {"status": "bounced", "next_send_at": None}},
@@ -392,7 +428,7 @@ async def process_campaign(c: dict) -> None:
             err = str(e)[:300]
             log.warning("send failed %s -> %s: %s", sender["email"], lead["email"], err)
             if "recipient" in err.lower() or "550" in err or "553" in err:
-                await db.leads.update_one({"id": lead["id"]}, {"$set": {"status": "bounced"}})
+                await suppress_bounced_recipient(c["user_id"], lead["email"], lead.get("id"))
                 await sync_outreach_lead_to_crm(c["user_id"], {**lead, "status": "bounced"})
             else:
                 await db.senders.update_one({"id": sender["id"]}, {"$set": {"status": "error", "last_error": err}})
@@ -548,16 +584,10 @@ async def _sync_sender_unlocked(sender: dict) -> int:
                 }},
             )
             for lead, addr in matched:
-                # A lead may be mentioned in an unrelated part of a DSN; only update it
-                # when the notice contains a recipient address and the lead has sent mail.
-                await db.leads.update_one(
-                    {"id": lead["id"], "status": {"$ne": "bounced"}},
-                    {"$set": {"status": "bounced", "next_send_at": None}}
-                )
+                # A confirmed recipient bounce suppresses this address across every
+                # campaign in the workspace, not only the lead that matched this DSN.
+                await suppress_bounced_recipient(uid, addr, lead.get("id"))
                 await sync_outreach_lead_to_crm(uid, {**lead, "status": "bounced"})
-                await db.messages.update_many(
-                    {"user_id": uid, "lead_id": lead["id"]}, {"$set": {"bounced": True}}
-                )
             continue
         lead = None
         refs = [r for r in (m["in_reply_to"] + " " + m["references"]).split() if r]
