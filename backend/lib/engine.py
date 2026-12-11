@@ -413,7 +413,7 @@ async def process_campaign(c: dict) -> None:
             continue
         # Last-moment guard: a bounce may have been synced while this queue
         # item was being prepared. Never send a follow-up after that event.
-        if await lead_has_bounced_message(lead["id"]):
+        if await lead_has_bounced_message(c["user_id"], lead["email"], lead["id"]):
             await db.leads.update_one(
                 {"id": lead["id"], "user_id": c["user_id"]},
                 {"$set": {"status": "bounced", "next_send_at": None}},
