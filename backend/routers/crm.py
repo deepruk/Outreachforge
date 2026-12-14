@@ -288,8 +288,16 @@ async def sync_new_outreach_leads_to_crm(user_id: str, leads) -> int:
             )
 
     if hasattr(leads, "__aiter__"):
+        # Campaign launch passes a Mongo cursor. Collect only a bounded batch,
+        # then reuse the same bulk-write path as CSV imports.
+        batch = []
         async for lead in leads:
-            await sync_one(lead)
+            batch.append(lead)
+            if len(batch) >= 250:
+                imported += await sync_new_outreach_leads_to_crm(user_id, batch)
+                batch = []
+        if batch:
+            imported += await sync_new_outreach_leads_to_crm(user_id, batch)
     else:
         for lead in leads:
             await sync_one(lead)
