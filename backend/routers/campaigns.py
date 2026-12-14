@@ -505,23 +505,50 @@ async def import_leads(cid: str, body: LeadImport, user: dict = Depends(current_
     return LeadImportResult(added=len(docs), skipped=skipped)
 
 
+async def _delete_linked_crm_leads(user_id: str, lead_ids: list[str]) -> int:
+    """Remove CRM lead mirrors for deleted outreach leads; keep independent CRM contacts intact."""
+    if not lead_ids:
+        return 0
+    result = await db.crm_leads.delete_many({
+        "user_id": user_id,
+        "source": "outreach_campaign",
+        "source_lead_id": {"$in": lead_ids},
+    })
+    return result.deleted_count
+
+
 @router.post("/{cid}/leads/bulk-delete")
 async def bulk_delete_leads(cid: str, req: BulkLeadDelete, user: dict = Depends(current_user)):
     await _get(user, cid)
-    if req.delete_all:
-        result = await db.leads.delete_many({"campaign_id": cid})
-    else:
+    lead_filter = {"user_id": user["id"], "campaign_id": cid}
+    if not req.delete_all:
         ids = list(dict.fromkeys(req.ids))
         if not ids:
             raise HTTPException(status_code=400, detail="Select at least one lead to delete.")
-        result = await db.leads.delete_many({"campaign_id": cid, "id": {"$in": ids}})
-    return {"ok": True, "deleted": result.deleted_count}
+        lead_filter["id"] = {"$in": ids}
+
+    # Capture exact source IDs before deleting so only their linked CRM mirrors are removed.
+    cursor = db.leads.find(lead_filter, {"_id": 0, "id": 1}).batch_size(500)
+    deleted_ids = []
+    async for row in cursor:
+        deleted_ids.append(row["id"])
+
+    result = await db.leads.delete_many(lead_filter)
+    crm_deleted = await _delete_linked_crm_leads(user["id"], deleted_ids)
+    return {"ok": True, "deleted": result.deleted_count, "crm_deleted": crm_deleted}
 
 
 @router.delete("/{cid}/leads/{lid}")
 async def delete_lead(cid: str, lid: str, user: dict = Depends(current_user)):
     await _get(user, cid)
-    res = await db.leads.delete_one({"id": lid, "campaign_id": cid})
+    lead = await db.leads.find_one(
+        {"id": lid, "campaign_id": cid, "user_id": user["id"]},
+        {"_id": 0, "id": 1},
+    )
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    res = await db.leads.delete_one({"id": lid, "campaign_id": cid, "user_id": user["id"]})
     if not res.deleted_count:
         raise HTTPException(status_code=404, detail="Lead not found")
-    return {"ok": True}
+    crm_deleted = await _delete_linked_crm_leads(user["id"], [lid])
+    return {"ok": True, "crm_deleted": crm_deleted > 0}
