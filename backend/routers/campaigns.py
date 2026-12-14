@@ -224,9 +224,16 @@ async def pause(cid: str, user: dict = Depends(current_user)):
 @router.delete("/{cid}")
 async def delete_campaign(cid: str, user: dict = Depends(current_user)):
     await _get(user, cid)
+    lead_cursor = db.leads.find(
+        {"campaign_id": cid, "user_id": user["id"]}, {"_id": 0, "id": 1}
+    ).batch_size(500)
+    lead_ids = []
+    async for row in lead_cursor:
+        lead_ids.append(row["id"])
     for coll in ("leads", "messages", "threads"):
-        await db[coll].delete_many({"campaign_id": cid})
-    await db.campaigns.delete_one({"id": cid})
+        await db[coll].delete_many({"campaign_id": cid, "user_id": user["id"]})
+    await _delete_linked_crm_leads(user["id"], lead_ids)
+    await db.campaigns.delete_one({"id": cid, "user_id": user["id"]})
     return {"ok": True}
 
 
