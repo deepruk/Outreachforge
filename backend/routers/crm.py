@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
+from pymongo import UpdateOne
 
 from lib.auth import current_user
 from lib.db import db
@@ -194,7 +195,7 @@ async def put_pipeline(pipeline: str, stages: list[StageBody], user: dict = Depe
 
 
 async def sync_new_outreach_leads_to_crm(user_id: str, leads) -> int:
-    """Idempotently sync leads to CRM, streaming database cursors to bound memory."""
+    """Idempotently sync outreach leads to CRM; bulk-write in bounded batches when given a list."""
     pipeline_row = await db.crm_pipeline_settings.find_one(
         {"user_id": user_id, "pipeline": "leads"}, {"_id": 0}
     )
@@ -203,6 +204,53 @@ async def sync_new_outreach_leads_to_crm(user_id: str, leads) -> int:
         stages = PIPELINES["leads"]
     default_stage = stages[0]
     imported = 0
+
+    # CSV imports pass a list. Bulk writes avoid two sequential database round-trips
+    # per lead while keeping the same idempotent upsert behavior. Bound each request
+    # to 250 records to avoid oversized MongoDB batches and memory spikes.
+    if isinstance(leads, (list, tuple)):
+        batch_size = 250
+        for offset in range(0, len(leads), batch_size):
+            batch = leads[offset:offset + batch_size]
+            lead_ops = []
+            contact_ops_by_email = {}
+            for lead in batch:
+                source_id = lead.get("id")
+                if not source_id:
+                    continue
+                email = (lead.get("email") or "").strip().lower()
+                full_name = f"{lead.get('first_name', '')} {lead.get('last_name', '')}".strip() or email
+                timestamp = now()
+                row = {
+                    "id": new_id(), "user_id": user_id, "name": full_name, "email": email,
+                    "company_name": lead.get("company", ""), "title": lead.get("title", ""),
+                    "source": "outreach_campaign", "source_lead_id": source_id,
+                    "campaign_id": lead.get("campaign_id"), "outreach_status": lead.get("status"),
+                    "stage_id": default_stage["id"], "stage_name": default_stage["name"],
+                    "stage_kind": default_stage.get("kind", "open"),
+                    "stage_source": "outreach_sync", "created_at": timestamp, "updated_at": timestamp,
+                }
+                lead_ops.append(UpdateOne(
+                    {"user_id": user_id, "source": "outreach_campaign", "source_lead_id": source_id},
+                    {"$setOnInsert": row}, upsert=True,
+                ))
+                if email and email not in contact_ops_by_email:
+                    contact_ops_by_email[email] = UpdateOne(
+                        {"user_id": user_id, "email": email},
+                        {"$setOnInsert": {
+                            "id": new_id(), "user_id": user_id, "email": email, "name": full_name,
+                            "company_name": lead.get("company", ""), "title": lead.get("title", ""),
+                            "source": "outreach_campaign", "source_lead_id": source_id,
+                            "created_at": timestamp, "updated_at": timestamp,
+                        }},
+                        upsert=True,
+                    )
+            if lead_ops:
+                result = await db.crm_leads.bulk_write(lead_ops, ordered=False)
+                imported += result.upserted_count
+            if contact_ops_by_email:
+                await db.crm_contacts.bulk_write(list(contact_ops_by_email.values()), ordered=False)
+        return imported
 
     async def sync_one(lead: dict) -> None:
         nonlocal imported
