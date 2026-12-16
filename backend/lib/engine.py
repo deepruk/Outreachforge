@@ -671,49 +671,69 @@ async def sync_sender(sender: dict) -> int:
         return await _sync_sender_unlocked(sender)
 
 
-async def sync_user(user_id: str) -> tuple[int, list[str]]:
-    total, errors = 0, []
-    async for s in db.senders.find({"user_id": user_id, "$or": [{"imap_host": {"$ne": ""}}, {"auth_type": "google_oauth"}], "status": {"$in": ["active", "error"]}}, {"_id": 0}):
-        try:
-            total += await sync_sender(s)
-        except Exception as e:  # noqa: BLE001
-            message = str(e)[:200]
-            auth_failed = s.get("auth_type") == "google_oauth" and any(
-                phrase in message.lower() for phrase in (
-                    "authorization expired", "revoked", "reconnect this gmail",
-                    "authorization was rejected", "stored google authorization is unreadable",
-                )
+async def _sync_sender_safely(sender: dict, user_id: str | None = None) -> tuple[int, str | None]:
+    """Sync one mailbox and isolate failures so other inboxes keep progressing."""
+    try:
+        return await sync_sender(sender), None
+    except Exception as e:  # noqa: BLE001
+        message = str(e)[:200]
+        owner_id = user_id or sender.get("user_id")
+        auth_failed = sender.get("auth_type") == "google_oauth" and any(
+            phrase in message.lower() for phrase in (
+                "authorization expired", "revoked", "reconnect this gmail",
+                "authorization was rejected", "stored google authorization is unreadable",
             )
-            if auth_failed:
-                safe_message = "Google authorization expired or was revoked. Reconnect this Google account."
-                await db.senders.update_one(
-                    {"id": s["id"], "user_id": user_id},
-                    {"$set": {"status": "error", "last_error": safe_message}},
-                )
-                errors.append(f"{s['email']}: {safe_message}")
-            else:
-                errors.append(f"{s['email']}: {message}")
+        )
+        if auth_failed:
+            safe_message = "Google authorization expired or was revoked. Reconnect this Google account."
+            await db.senders.update_one(
+                {"id": sender["id"], "user_id": owner_id},
+                {"$set": {"status": "error", "last_error": safe_message}},
+            )
+            return 0, safe_message
+        await db.senders.update_one(
+            {"id": sender["id"], "user_id": owner_id},
+            {"$set": {"last_error": message}},
+        )
+        return 0, message
+
+
+async def _sync_sender_batch(senders: list[dict], user_id: str | None = None,
+                             concurrency: int = 8) -> tuple[int, list[str]]:
+    """Run independent inboxes concurrently with a bounded connection count."""
+    semaphore = asyncio.Semaphore(concurrency)
+
+    async def run_one(sender: dict) -> tuple[int, str | None]:
+        async with semaphore:
+            return await _sync_sender_safely(sender, user_id)
+
+    results = await asyncio.gather(*(run_one(sender) for sender in senders))
+    total = sum(count for count, _ in results)
+    errors = [
+        f"{sender.get('email', 'unknown inbox')}: {error}"
+        for sender, (_, error) in zip(senders, results) if error
+    ]
     return total, errors
 
 
+async def sync_user(user_id: str) -> tuple[int, list[str]]:
+    senders = await db.senders.find(
+        {"user_id": user_id, "$or": [{"imap_host": {"$ne": ""}}, {"auth_type": "google_oauth"}],
+         "status": {"$in": ["active", "error"]}}, {"_id": 0}
+    ).to_list(500)
+    return await _sync_sender_batch(senders, user_id)
+
+
 async def sync_tick() -> None:
-    async for s in db.senders.find({"$or": [{"imap_host": {"$ne": ""}}, {"auth_type": "google_oauth"}], "status": "active"}, {"_id": 0}):
-        try:
-            await sync_sender(s)
-        except Exception as e:  # noqa: BLE001
-            message = str(e)[:200]
-            auth_failed = s.get("auth_type") == "google_oauth" and any(
-                phrase in message.lower() for phrase in (
-                    "authorization expired", "revoked", "reconnect this gmail",
-                    "authorization was rejected", "stored google authorization is unreadable",
-                )
-            )
-            if auth_failed:
-                await db.senders.update_one(
-                    {"id": s["id"]},
-                    {"$set": {"status": "error", "last_error": "Google authorization expired or was revoked. Reconnect this Google account."}},
-                )
-            log.warning("inbox sync %s: %s", s.get("email"), message)
+    senders = await db.senders.find(
+        {"$or": [{"imap_host": {"$ne": ""}}, {"auth_type": "google_oauth"}],
+         "status": "active"}, {"_id": 0}
+    ).to_list(500)
+    total, errors = await _sync_sender_batch(senders, concurrency=8)
+    log.info("inbox sync cycle complete: inboxes=%s replies=%s errors=%s",
+             len(senders), total, len(errors))
+    for error in errors:
+        log.warning("inbox sync: %s", error)
 
 
 async def run_forever() -> None:
