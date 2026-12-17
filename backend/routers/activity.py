@@ -1,5 +1,5 @@
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
@@ -10,6 +10,27 @@ from lib.util import now, start_of_today
 from models.schemas import ActivityItem, ActivityOut, InboxSchedule, UpcomingSend
 
 router = APIRouter(prefix="/activity", tags=["activity"])
+
+
+def sort_upcoming(leads: list[dict], at: datetime, limit: int = 10) -> list[dict]:
+    """Order the "Up next" display queue the way the engine roughly serves it.
+
+    Due follow-ups first, then due new leads, then future follow-ups, then
+    future new leads; earliest next_send_at within each group. Previously
+    this was a plain next_send_at sort, and because new leads are stamped
+    due at import time they always filled the list and hid due follow-ups.
+    Display only — the engine's own queue order is authoritative.
+    """
+    far_future = datetime.max.replace(tzinfo=timezone.utc)
+
+    def key(lead: dict):
+        due_at = lead.get("next_send_at") or far_future
+        if due_at.tzinfo is None:
+            due_at = due_at.replace(tzinfo=timezone.utc)
+        is_new = (lead.get("current_step") or 0) == 0
+        return (due_at > at, is_new, due_at)
+
+    return sorted(leads, key=key)[:limit]
 
 
 @router.get("", response_model=ActivityOut)
@@ -46,10 +67,18 @@ async def activity(campaign_id: Optional[str] = None, limit: int = Query(50, ge=
         {"id": {"$in": lead_ids}},
         {"_id": 0, "id": 1, "first_name": 1, "last_name": 1},
     ).to_list(len(lead_ids) or 1)
-    upcoming_query = db.leads.find(
-        {"campaign_id": {"$in": active}, "status": {"$in": ["pending", "in_progress"]}},
+    # Fetch follow-ups and new leads separately (like the engine does) so a
+    # large new-lead backlog cannot push due follow-ups out of the display.
+    upcoming_followups_query = db.leads.find(
+        {"campaign_id": {"$in": active}, "status": {"$in": ["pending", "in_progress"]},
+         "current_step": {"$gt": 0}},
         {"_id": 0},
-    ).sort("next_send_at", 1).limit(10).to_list(10)
+    ).sort("next_send_at", 1).limit(25).to_list(25)
+    upcoming_new_query = db.leads.find(
+        {"campaign_id": {"$in": active}, "status": {"$in": ["pending", "in_progress"]},
+         "$or": [{"current_step": 0}, {"current_step": None}]},
+        {"_id": 0},
+    ).sort("next_send_at", 1).limit(25).to_list(25)
     inbox_stats_query = db.messages.aggregate([
         {"$match": {"sender_id": {"$in": sender_ids}}},
         {"$group": {
@@ -59,9 +88,10 @@ async def activity(campaign_id: Optional[str] = None, limit: int = Query(50, ge=
         }},
     ]).to_list(len(sender_ids) or 1)
 
-    lead_docs, upcoming_docs, inbox_stats = await asyncio.gather(
-        lead_query, upcoming_query, inbox_stats_query
+    lead_docs, upcoming_followups, upcoming_new, inbox_stats = await asyncio.gather(
+        lead_query, upcoming_followups_query, upcoming_new_query, inbox_stats_query
     )
+    upcoming_docs = sort_upcoming(upcoming_followups + upcoming_new, now(), limit=10)
     leads = {l["id"]: l for l in lead_docs}
     stats = {s["_id"]: s for s in inbox_stats}
 

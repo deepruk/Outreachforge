@@ -134,16 +134,45 @@ border:1px solid #1E293B;border-radius:14px;background:#111827;text-align:center
 <h1 style="font-size:22px;margin:12px 0 8px">{title}</h1><p style="color:#94A3B8;line-height:1.5;margin:0">{body}</p></div></body></html>"""
 
 
+UNSUB_CONFIRM_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Unsubscribe</title></head><body style="margin:0;background:#0B0F17;font-family:Arial,sans-serif;color:#F8FAFC;
+display:flex;min-height:100vh;align-items:center;justify-content:center"><div style="max-width:420px;padding:40px;
+border:1px solid #1E293B;border-radius:14px;background:#111827;text-align:center">
+<h1 style="font-size:22px;margin:12px 0 8px">Unsubscribe?</h1>
+<p style="color:#94A3B8;line-height:1.5;margin:0 0 24px">Confirm below and you won't receive any more emails from this sender.</p>
+<form method="post" action="/api/u/{mid}">
+<input type="hidden" name="confirm" value="1">
+<button type="submit" style="background:#2563EB;color:#fff;border:0;border-radius:8px;padding:12px 28px;font-size:16px;cursor:pointer">Unsubscribe</button>
+</form></div></body></html>"""
+
+
 @router.get("/u/{mid}", response_class=HTMLResponse)
 async def unsubscribe_get(mid: str):
-    ok = await unsubscribe_message(mid)
-    if not ok:
+    """Confirmation page only — a GET must never unsubscribe.
+
+    Corporate mail scanners prefetch links in email; mutating on GET would
+    unsubscribe prospects who never clicked. The actual unsubscribe happens
+    on POST (the button below, or RFC 8058 one-click from mail clients).
+    """
+    message = await db.messages.find_one({"id": mid}, {"_id": 0, "id": 1})
+    if not message:
         return HTMLResponse(UNSUB_PAGE.format(title="Link expired", body="This unsubscribe link is no longer valid."), status_code=404)
-    return HTMLResponse(UNSUB_PAGE.format(title="You're unsubscribed", body="You won't receive any more emails from this sender."))
+    return HTMLResponse(UNSUB_CONFIRM_PAGE.format(mid=mid))
 
 
 @router.post("/u/{mid}")
-async def unsubscribe_post(mid: str):
-    """RFC 8058 one-click (List-Unsubscribe-Post) from mail clients."""
-    await unsubscribe_message(mid)
+async def unsubscribe_post(mid: str, request: Request):
+    """Unsubscribe on POST: RFC 8058 one-click, or the confirmation form."""
+    form = {}
+    try:
+        form = await request.form()
+    except Exception:  # noqa: BLE001 - one-click posts may have no parseable body
+        form = {}
+    ok = await unsubscribe_message(mid)
+    if form.get("confirm"):
+        # Browser confirmation form: show a human-readable result page.
+        if not ok:
+            return HTMLResponse(UNSUB_PAGE.format(title="Link expired", body="This unsubscribe link is no longer valid."), status_code=404)
+        return HTMLResponse(UNSUB_PAGE.format(title="You're unsubscribed", body="You won't receive any more emails from this sender."))
+    # RFC 8058 one-click (List-Unsubscribe-Post) from mail clients.
     return {"ok": True}
