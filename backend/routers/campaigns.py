@@ -10,6 +10,8 @@ from lib import mailer
 from lib.auth import current_user
 from lib.db import db
 from lib.engine import decide_winner, in_send_window, zone
+from lib.ramp import effective_daily_limit
+from lib.verification import verify_emails
 from lib.util import start_of_today
 from datetime import datetime, time, timedelta
 from lib.stats import PROJ, build_series, build_steps, campaign_totals, totals_from
@@ -251,7 +253,7 @@ async def campaign_live(cid: str, user: dict = Depends(current_user)):
     senders = await db.senders.find({"id": {"$in": c.get("sender_ids", [])}}, {"_id": 0}).to_list(100)
     usable = [s for s in senders if s["status"] in ("active", "demo")]
     sent_today = await db.messages.count_documents({"campaign_id": cid, "sent_at": {"$gte": start_of_today()}})
-    inbox_cap = sum(int(s.get("daily_limit") or 0) for s in usable)
+    inbox_cap = sum(effective_daily_limit(s) for s in usable)
     cap = min(c.get("daily_limit", 100), inbox_cap) if usable else 0
     active = await db.leads.count_documents({"campaign_id": cid, "status": {"$in": ["pending", "in_progress"]}})
     last30 = await db.messages.count_documents({"campaign_id": cid, "sent_at": {"$gte": n - timedelta(minutes=30)}})
@@ -285,7 +287,7 @@ async def campaign_live(cid: str, user: dict = Depends(current_user)):
         lead_at = (due or {}).get("next_send_at") or n
         free = []
         for s in usable:
-            if await db.messages.count_documents({"sender_id": s["id"], "sent_at": {"$gte": start_of_today()}}) < int(s.get("daily_limit") or 0):
+            if await db.messages.count_documents({"sender_id": s["id"], "sent_at": {"$gte": start_of_today()}}) < effective_daily_limit(s):
                 free.append(s.get("next_available_at") or n)
         if not free:
             out.next_note = "All inboxes hit today's limit"
@@ -471,17 +473,60 @@ async def lead_history(cid: str, lid: str, user: dict = Depends(current_user)):
 
 @router.post("/{cid}/leads", response_model=LeadImportResult)
 async def import_leads(cid: str, body: LeadImport, user: dict = Depends(current_user)):
+    """Import with workspace dedupe + suppression + optional verification.
+
+    Skips (each counted in the result): duplicates in this campaign or the
+    file itself, emails already in another campaign (unless allowed), and
+    suppressed emails (unsubscribed / hard-bounced / previously replied
+    anywhere in the workspace). Verification is opt-in and only runs when a
+    NeverBounce/ZeroBounce key is connected; provider failure marks leads
+    "unknown" instead of dropping them.
+    """
     c = await _get(user, cid)
-    existing = set(await db.leads.distinct("email", {"campaign_id": cid}))
-    blocked = set(await db.unsubscribes.distinct("email", {"user_id": user["id"], "email": {"$in": [l.email.lower() for l in body.leads]}}))
-    fields: set[str] = set()
-    docs, skipped = [], 0
+    emails = [l.email.lower() for l in body.leads]
+    existing_here = set(await db.leads.distinct("email", {"campaign_id": cid}))
+    existing_elsewhere = set()
+    if not body.allow_cross_campaign_duplicates:
+        existing_elsewhere = set(await db.leads.distinct(
+            "email", {"user_id": user["id"], "campaign_id": {"$ne": cid}, "email": {"$in": emails}}))
+    suppressed = set(await db.unsubscribes.distinct("email", {"user_id": user["id"], "email": {"$in": emails}}))
+    suppressed |= set(await db.bounce_suppressions.distinct("email", {"user_id": user["id"], "email": {"$in": emails}}))
+    suppressed |= set(await db.leads.distinct("email", {
+        "user_id": user["id"], "email": {"$in": emails},
+        "status": {"$in": ["replied", "bounced", "unsubscribed"]}}))
+    counts = {"skipped_duplicates": 0, "skipped_cross_campaign": 0,
+              "skipped_suppressed": 0, "skipped_invalid": 0, "verified": 0, "risky": 0}
+    candidates = []
+    seen: set[str] = set()
     for l in body.leads:
         email = l.email.lower()
-        if email in existing:
-            skipped += 1
+        if email in existing_here or email in seen:
+            counts["skipped_duplicates"] += 1
             continue
-        existing.add(email)
+        seen.add(email)
+        if email in suppressed:
+            counts["skipped_suppressed"] += 1
+            continue
+        if email in existing_elsewhere:
+            counts["skipped_cross_campaign"] += 1
+            continue
+        candidates.append((l, email))
+    verification: dict[str, str] | None = None
+    verification_unavailable = False
+    if body.verify_emails and candidates:
+        verification = await verify_emails(user["id"], [e for _, e in candidates], body.verification_provider)
+        verification_unavailable = verification is None
+    fields: set[str] = set()
+    docs = []
+    for l, email in candidates:
+        email_status = (verification or {}).get(email, "")
+        if email_status == "invalid" and body.skip_invalid:
+            counts["skipped_invalid"] += 1
+            continue
+        if email_status == "valid":
+            counts["verified"] += 1
+        elif email_status == "risky":
+            counts["risky"] += 1
         custom = {re.sub(r"[^a-z0-9_]+", "_", k.strip().lower()).strip("_"): str(v).strip() for k, v in l.custom.items()}
         custom = {k: v for k, v in custom.items() if k and k not in RESERVED}
         fields.update(custom)
@@ -490,7 +535,7 @@ async def import_leads(cid: str, body: LeadImport, user: dict = Depends(current_
             "first_name": l.first_name.strip(), "last_name": l.last_name.strip(),
             "company": l.company.strip(), "title": l.title.strip(), "custom": custom,
             "timezone": l.timezone.strip() if zone(l.timezone.strip()) else "",
-            "status": "unsubscribed" if email in blocked else "pending",
+            "status": "pending", "email_status": email_status,
             "current_step": 0, "sender_id": None,
             "next_send_at": now() if c["status"] == "active" else None,
             "last_sent_at": None, "created_at": now(),
@@ -501,7 +546,10 @@ async def import_leads(cid: str, body: LeadImport, user: dict = Depends(current_
         await db.leads.insert_many(docs)
         if c["status"] == "completed":
             await db.campaigns.update_one({"id": cid}, {"$set": {"status": "paused"}})
-    return LeadImportResult(added=len(docs), skipped=skipped)
+    skipped = sum(counts[k] for k in ("skipped_duplicates", "skipped_cross_campaign",
+                                      "skipped_suppressed", "skipped_invalid"))
+    return LeadImportResult(added=len(docs), skipped=skipped,
+                            verification_unavailable=verification_unavailable, **counts)
 
 
 async def _delete_linked_crm_leads(user_id: str, lead_ids: list[str]) -> int:

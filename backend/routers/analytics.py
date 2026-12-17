@@ -31,14 +31,15 @@ async def analytics(days: int = Query(14, ge=1, le=365), user: dict = Depends(cu
     msgs = await db.messages.find({"user_id": user["id"], "sent_at": {"$gte": since}}, PROJ).to_list(200000)
     leads = await db.leads.count_documents({"user_id": user["id"]})
     camps = await db.campaigns.find({"user_id": user["id"]}, {"_id": 0, "id": 1, "name": 1, "status": 1}).to_list(1000)
-    totals = await campaign_totals(user["id"], [c["id"] for c in camps])
+    totals = await campaign_totals(user["id"], [c["id"] for c in camps], since=since)
     rows = []
     for c in camps:
         t = dict(totals[c["id"]])
         t.pop("_progress", None)
         rows.append(CampaignRow(id=c["id"], name=c["name"], status=c["status"], stats=StatTotals(**t)))
     rows.sort(key=lambda r: r.stats.sent, reverse=True)
-    return AnalyticsOut(totals=StatTotals(**totals_from(msgs, leads)), series=build_series(msgs, days),
+    positive = sum(t["positive_replied"] for t in totals.values())
+    return AnalyticsOut(totals=StatTotals(**totals_from(msgs, leads, positive)), series=build_series(msgs, days),
                         campaigns=rows, steps=[])
 
 

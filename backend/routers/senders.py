@@ -13,6 +13,8 @@ from lib import mailer
 from lib.google_gmail import encrypt_refresh_token, encrypt_sender_password
 from lib.auth import current_user
 from lib.db import db
+from lib.dns_auth import check_domain
+from lib.ramp import effective_daily_limit
 from lib.sender_health import compute_health
 from lib.util import new_id, now, start_of_today
 from models.schemas import ConnectionTestOut, SenderIn, SenderOut, SenderUpdate
@@ -148,7 +150,7 @@ async def google_oauth_callback(request: Request):
                 "user_id": user_id,
                 "email": email,
                 "from_name": profile.get("name") or email.split("@")[0],
-                "daily_limit": 10,
+                "daily_limit": 10, "ramp_enabled": True,
                 "signatures": [],
                 "last_uid": 0,
                 "last_synced_at": None,
@@ -168,7 +170,7 @@ async def _out(s: dict) -> SenderOut:
     sent_today = await db.messages.count_documents({"sender_id": s["id"], "sent_at": {"$gte": start_of_today()}})
     sent_total = await db.messages.count_documents({"sender_id": s["id"]})
     replies = await db.threads.count_documents({"sender_id": s["id"]})
-    limit = int(s.get("daily_limit") or 0)
+    limit = effective_daily_limit(s, sent_total)
     health = await compute_health(db, s)
     payload = {k: v for k, v in s.items() if k in SenderOut.model_fields and k != "effective_limit"}
     return SenderOut(**payload, sent_today=sent_today, sent_total=sent_total, reply_count=replies,
@@ -180,6 +182,21 @@ async def _get(user: dict, sid: str) -> dict:
     if not s:
         raise HTTPException(status_code=404, detail="Sender not found")
     return s
+
+
+@router.get("/dns-auth")
+async def dns_auth(user: dict = Depends(current_user), force: bool = False):
+    """SPF/DKIM/DMARC/MX status per sending domain. Cached; never blocks sending."""
+    docs = await db.senders.find({"user_id": user["id"]}, {"_id": 0, "email": 1}).to_list(500)
+    domains = sorted({d["email"].split("@")[-1].lower() for d in docs if "@" in d.get("email", "")})
+    results = []
+    for domain in domains:
+        result = await asyncio.to_thread(check_domain, domain, force)
+        results.append({**result, "inboxes": sum(1 for d in docs if d["email"].lower().endswith("@" + domain))})
+        await db.dns_checks.update_one(
+            {"user_id": user["id"], "domain": domain},
+            {"$set": {**result, "user_id": user["id"], "checked_at": now()}}, upsert=True)
+    return {"domains": results}
 
 
 @router.get("", response_model=list[SenderOut])
@@ -245,7 +262,7 @@ async def list_senders(user: dict = Depends(current_user)):
         }
         result.append(SenderOut(
             **payload,
-            effective_limit=int(sender.get("daily_limit") or 0),
+            effective_limit=effective_daily_limit(sender, int(stats.get("sent_total", 0))),
             sent_today=int(stats.get("sent_today", 0)),
             sent_total=int(stats.get("sent_total", 0)),
             reply_count=int(thread_stats.get(sender["id"], 0)),
@@ -268,7 +285,7 @@ async def create_sender(body: SenderIn, user: dict = Depends(current_user)):
     if await db.senders.find_one({"user_id": user["id"], "email": email}):
         raise HTTPException(status_code=409, detail="This sender is already connected")
     doc = body.model_dump()
-    doc.update(id=new_id(), user_id=user["id"], email=email, auth_type="smtp", status="active", last_error="",
+    doc.update(id=new_id(), user_id=user["id"], email=email, auth_type="smtp", status="active", last_error="", ramp_enabled=True,
                last_uid=0, last_synced_at=None, created_at=now())
     if not doc["imap_user"]:
         doc["imap_user"] = doc["smtp_user"]
