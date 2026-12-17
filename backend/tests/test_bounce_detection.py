@@ -31,9 +31,9 @@ def test_gmail_address_not_found_bounce_extracts_recipient():
     assert BOUNCE_NARRATIVE_RE.findall(body) == ["rebecca@paredes-marketing.com"]
 
 
-def test_gmail_address_not_found_bounce_extracts_recipient():
+def test_gmail_address_not_found_bounce_extracts_recipient_multiline():
     body = (
-        "Address not found\\n"
+        "Address not found\n"
         "Your message wasn't delivered to rebecca@paredes-marketing.com "
         "because the address couldn't be found or is unable to receive email."
     )

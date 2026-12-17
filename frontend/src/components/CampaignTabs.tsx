@@ -998,9 +998,9 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
   const applyRewrite = (r: RewriteResponse) => {
     if (!cur) return;
     const initial: Step = { ...cur, subject: r.subject || cur.subject, body: r.body || cur.body, preheader: r.preheader || cur.preheader };
-    const nextSteps: Step[] = (r.followups || []).map((f, i) => ({
+    const nextSteps: Step[] = (r.followups || []).map((f) => ({
       id: crypto.randomUUID(), subject: f.subject || "", subject_b: "", ab_winner: null,
-      body: f.body || "", delay_days: (i + 1) * 3, preheader: f.preheader || "",
+      body: f.body || "", delay_days: 3, preheader: f.preheader || "",
       track_opens: null, track_clicks: null,
     }));
     setSteps((prev) => [...prev.slice(0, active), initial, ...nextSteps]);
