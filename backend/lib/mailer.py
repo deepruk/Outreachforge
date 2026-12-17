@@ -263,8 +263,13 @@ def fetch_new(sender: dict, last_uid: int) -> tuple[list[dict], int]:
             since = (_dt.date.today() - _dt.timedelta(days=7)).strftime("%d-%b-%Y")
             typ, data = m.uid("search", None, f"SINCE {since}")
         uids = [int(u) for u in (data[0].split() if data and data[0] else [])]
-        uids = [u for u in uids if u > last_uid][-200:]
+        # Oldest first, capped per batch: taking the LAST 200 and advancing
+        # the cursor past the rest permanently dropped replies after downtime.
+        # The caller loops while a full batch returns, persisting the cursor
+        # after each batch.
+        uids = sorted(u for u in uids if u > last_uid)[:200]
         for uid in uids:
+            max_uid = max(max_uid, uid)
             typ, msg_data = m.uid("fetch", str(uid), "(RFC822)")
             if not msg_data or not isinstance(msg_data[0], tuple):
                 continue
