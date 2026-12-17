@@ -1,4 +1,4 @@
-name: CRM regression checks
+name: Regression checks
 
 on:
   pull_request:
@@ -28,7 +28,7 @@ jobs:
     env:
       MONGO_URL: mongodb://127.0.0.1:27017
       DB_NAME: outreachforge_test
-      SECRET_KEY: test-only-secret
+      JWT_SECRET: test-only-dummy-secret-at-least-32-chars
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -38,5 +38,14 @@ jobs:
       - run: python -m compileall -q backend
       - run: python -c "import server"
         working-directory: backend
-      - run: pytest tests/test_crm.py -q
+      # Offline unit/integration tests with fake Mongo collections; none of
+      # these need a live MongoDB or production services. The demo-login
+      # test (test_tscheck_login_demo.py) needs a running seeded backend and
+      # is intentionally excluded from CI.
+      - run: >-
+          pytest tests/test_crm.py tests/test_scheduler_priority.py
+          tests/test_engine_fairness.py tests/test_send_error_classification.py
+          tests/test_reply_suppression.py tests/test_bounce_detection.py
+          tests/test_tracking.py tests/test_unsubscribe.py
+          tests/test_activity_queue.py -q
         working-directory: backend
