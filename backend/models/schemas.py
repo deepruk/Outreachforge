@@ -63,6 +63,11 @@ class SenderIn(BaseModel):
 class SenderUpdate(BaseModel):
     from_name: Optional[str] = None
     daily_limit: Optional[int] = Field(default=None, ge=1, le=2000)
+    ramp_enabled: Optional[bool] = None
+    warmup_provider: Optional[str] = Field(default=None, max_length=60)
+    warmup_status: Optional[Literal["not_started", "external_active", "external_paused"]] = None
+    ramp_start_limit: Optional[int] = Field(default=None, ge=1, le=500)
+    ramp_increment: Optional[int] = Field(default=None, ge=0, le=100)
     status: Optional[Literal["active", "paused"]] = None
     smtp_pass: Optional[str] = None
     imap_pass: Optional[str] = None
@@ -81,6 +86,11 @@ class SenderOut(BaseModel):
     imap_port: int
     daily_limit: int
     effective_limit: int = 0
+    ramp_enabled: bool = False
+    warmup_provider: str = ""
+    warmup_status: str = "not_started"
+    ramp_start_limit: int = 5
+    ramp_increment: int = 2
     signatures: list[str] = []
     sending_health: int = 100         # 0–100, computed from last 14 days
     bounce_rate_14d: float = 0.0      # 0–100
@@ -167,11 +177,13 @@ class StatTotals(BaseModel):
     opened: int = 0
     clicked: int = 0
     replied: int = 0
+    positive_replied: int = 0
     bounced: int = 0
     unsubscribed: int = 0
     open_rate: float = 0
     click_rate: float = 0
     reply_rate: float = 0
+    positive_reply_rate: float = 0
     bounce_rate: float = 0
 
 
@@ -221,11 +233,22 @@ class LeadIn(BaseModel):
 
 class LeadImport(BaseModel):
     leads: list[LeadIn] = Field(max_length=10000)
+    verify_emails: bool = False
+    verification_provider: Optional[Literal["neverbounce", "zerobounce"]] = None
+    skip_invalid: bool = True
+    allow_cross_campaign_duplicates: bool = False
 
 
 class LeadImportResult(BaseModel):
     added: int
     skipped: int
+    skipped_duplicates: int = 0
+    skipped_cross_campaign: int = 0
+    skipped_suppressed: int = 0
+    skipped_invalid: int = 0
+    verified: int = 0
+    risky: int = 0
+    verification_unavailable: bool = False
 
 
 class LeadOut(BaseModel):
@@ -239,6 +262,7 @@ class LeadOut(BaseModel):
     timezone: str = ""
     custom: dict[str, str] = {}
     status: LeadStatus
+    email_status: str = ""
     current_step: int
     next_send_at: Optional[datetime] = None
     last_sent_at: Optional[datetime] = None
@@ -262,6 +286,8 @@ class VariantStat(BaseModel):
     sent: int = 0
     opened: int = 0
     open_rate: float = 0
+    replied: int = 0
+    reply_rate: float = 0
 
 
 class StepStat(BaseModel):
