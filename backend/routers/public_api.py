@@ -116,7 +116,10 @@ async def update_campaign(campaign_id: str, body: CampaignUpdate, request: Reque
         for step in update["steps"]:
             previous = old_steps.get(step["id"])
             step["id"] = step["id"] if previous else new_id()
-            if not previous or previous.get("subject") != step["subject"] or previous.get("subject_b", "") != step["subject_b"]:
+            if (not previous or previous.get("subject") != step["subject"]
+                    or previous.get("subject_b", "") != step["subject_b"]
+                    or previous.get("body", "") != step["body"]
+                    or previous.get("body_b", "") != step["body_b"]):
                 step["ab_winner"] = None
             steps.append(step)
         update["steps"] = steps

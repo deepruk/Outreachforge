@@ -126,18 +126,21 @@ def build_steps(msgs: list[dict], steps: list[dict]) -> list[dict]:
             "clicked": sum(1 for m in ms if m.get("clicked_at") or (m.get("click_count") or 0) > 0),
             "replied": len({m["lead_id"] for m in ms if m.get("replied_at")}),
             "ab_winner": st.get("ab_winner"),
-            "variants": variant_stats(ms, st) if (st.get("subject_b") or "").strip() else [],
+            "variants": variant_stats(ms, st) if (st.get("subject_b") or "").strip() or (st.get("body_b") or "").strip() else [],
         })
     return out
 
 
 def variant_stats(ms: list[dict], st: dict) -> list[dict]:
     out = []
-    for v, subj in (("a", st.get("subject") or ""), ("b", st.get("subject_b") or "")):
+    for v, subj, body in (("a", st.get("subject") or "", st.get("body") or ""),
+                          ("b", st.get("subject_b") or st.get("subject") or "",
+                           st.get("body_b") if (st.get("body_b") or "").strip() else st.get("body") or "")):
         vm = [m for m in ms if (m.get("variant") or "a") == v]
         opened = sum(1 for m in vm if m.get("opened_at") or (m.get("open_count") or 0) > 0)
         replied = len({m["lead_id"] for m in vm if m.get("replied_at")})
-        out.append({"variant": v, "subject": subj, "sent": len(vm), "opened": opened,
+        preview = " ".join((body or "").split())[:120]
+        out.append({"variant": v, "subject": subj, "body_preview": preview, "sent": len(vm), "opened": opened,
                     "open_rate": pct(opened, len(vm)), "replied": replied,
                     "reply_rate": pct(replied, len(vm))})
     return out

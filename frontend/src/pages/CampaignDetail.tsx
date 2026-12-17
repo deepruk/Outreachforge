@@ -119,9 +119,13 @@ function Overview({ campaign }: { campaign: Campaign }) {
                     return (
                       <div key={v.variant} className={`flex items-center gap-3 rounded-lg border px-3 py-2 ${win ? "border-emerald-500/40 bg-emerald-500/[0.06]" : "border-border bg-background"}`} data-testid={`step-${s.step}-variant-${v.variant}`}>
                         <span className={`grid size-6 shrink-0 place-items-center rounded font-mono text-xs font-bold ${win ? "bg-emerald-500 text-white" : "bg-secondary text-foreground/75"}`}>{v.variant.toUpperCase()}</span>
-                        <p className="min-w-0 flex-1 truncate text-xs text-foreground/75">{v.subject}</p>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs text-foreground/75">{v.subject}</p>
+                          {v.body_preview && <p className="truncate text-[11px] text-muted-foreground" title={v.body_preview}>{v.body_preview}</p>}
+                        </div>
                         <span className="font-mono text-xs text-muted-foreground">{v.sent} sent</span>
                         <span className="font-mono text-xs text-sky-300">{pctFmt(v.open_rate)} open</span>
+                        <span className="font-mono text-xs text-emerald-300">{pctFmt(v.reply_rate)} reply</span>
                         {win && <span className="text-[10px] font-semibold uppercase text-emerald-300">Winner</span>}
                       </div>
                     );

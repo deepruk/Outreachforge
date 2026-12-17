@@ -118,6 +118,7 @@ export interface Step {
   subject_b: string;
   ab_winner: "a" | "b" | null;
   body: string;
+  body_b: string;
   delay_days: number;
   preheader: string;
   track_opens: boolean | null;
@@ -260,9 +261,12 @@ export interface SeriesPoint {
 export interface VariantStat {
   variant: "a" | "b";
   subject: string;
+  body_preview: string;
   sent: number;
   opened: number;
   open_rate: number;
+  replied: number;
+  reply_rate: number;
 }
 
 export interface StepStat {
