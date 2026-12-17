@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, CheckCircle2, Copy, FileUp, Heart, Loader2, MoreHorizontal, Pause, Play, Plug, Plus, Server, SlidersHorizontal, Trash2, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api";
-import type { ConnectionTest, Sender, SenderIn, SenderUpdate, User, WorkspaceUpdate } from "@/lib/types";
+import type { ConnectionTest, DnsAuthDomain, Sender, SenderIn, SenderUpdate, User, WorkspaceUpdate } from "@/lib/types";
 import { SENDER_STATUS, errMsg, fmt, timeAgo } from "@/lib/format";
 import AppShell, { PageHeader } from "@/components/AppShell";
 import { EmptyState, Pill, RateBar, StatCard } from "@/components/ui-kit";
@@ -442,6 +442,7 @@ export default function SenderAccounts() {
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
   const [bulkDailyLimit, setBulkDailyLimit] = useState(40);
   const senders = useQuery({ queryKey: ["senders"], queryFn: () => apiGet<Sender[]>("/senders"), staleTime: 10_000, refetchOnWindowFocus: false });
+  const dnsAuth = useQuery({ queryKey: ["dns-auth"], queryFn: () => apiGet<{ domains: DnsAuthDomain[] }>("/senders/dns-auth"), staleTime: 300_000, refetchOnWindowFocus: false });
   const inv = () => qc.invalidateQueries({ queryKey: ["senders"] });
   useEffect(() => {
     const status = params.get("google_oauth");
@@ -506,6 +507,22 @@ export default function SenderAccounts() {
       </div>
 
       <WorkspaceSignatureCard />
+
+      {(dnsAuth.data?.domains?.length ?? 0) > 0 && (
+        <div className="mb-6 rounded-xl border border-border bg-panel p-4" data-testid="dns-auth-panel">
+          <p className="mb-2 text-sm font-semibold">Domain authentication (SPF / DKIM / DMARC / MX)</p>
+          <p className="mb-2 text-xs text-muted-foreground">Warmup is not built in — a self-owned pool can't match a large external warmup network. Connect inboxes to an external warmup service and track it per inbox (warmup_provider / warmup_status).</p>
+          <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+            {dnsAuth.data!.domains.map((d) => (
+              <div key={d.domain} className="rounded-lg border border-border bg-background p-3 text-xs" data-testid={`dns-auth-${d.domain}`}>
+                <p className="font-mono font-medium">{d.domain} <span className="text-muted-foreground">· {d.inboxes} inboxes · {d.overall}</span></p>
+                <p className="mt-1 text-muted-foreground">SPF {d.spf} · DKIM {d.dkim} · DMARC {d.dmarc} · MX {d.mx}</p>
+                {(d.overall !== "pass") && <p className="mt-1 text-amber-500">{Object.entries(d.details).filter(([k]) => ["spf","dkim","dmarc","mx"].includes(k)).map(([k, v]) => `${k.toUpperCase()}: ${v}`).join(" · ")}</p>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {senders.data && list.length === 0 ? (
         <EmptyState icon={Server} testId="senders-empty" title="Connect your first inbox" body="Add any Gmail, Outlook or custom-domain mailbox with SMTP + IMAP credentials."

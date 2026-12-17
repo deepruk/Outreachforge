@@ -126,7 +126,7 @@ function Overview({ campaign }: { campaign: Campaign }) {
                       </div>
                     );
                   })}
-                  {!s.ab_winner && <p className="text-[11px] text-muted-foreground md:col-span-2">A/B test running — a winner is chosen automatically after 20 sends per version.</p>}
+                  {!s.ab_winner && <p className="text-[11px] text-muted-foreground md:col-span-2">A/B test running — a winner is chosen automatically on reply rate after 100 sends per version.</p>}
                 </div>
               )}
             </div>
