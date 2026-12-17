@@ -5,6 +5,7 @@ import logging
 import random
 import os
 import re
+from dataclasses import dataclass, field
 from datetime import timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -21,6 +22,171 @@ WRONG_RE = re.compile(r"not the right person|wrong person|no longer (work|with)|
 MEETING_RE = re.compile(r"\b(booked|scheduled|calendar invite|send (me |over )?an? invite|see you (on|then)|(monday|tuesday|wednesday|thursday|friday) at \d|works for me|let'?s (meet|talk|chat|connect|do it)|happy to (chat|talk|meet|jump)|book(ed)? a (slot|time|call|meeting))", re.I)
 INTEREST_RE = re.compile(r"\b(interested|sounds (good|great|interesting)|tell me more|send (over )?(more )?(info|details|pricing|case stud)|pricing|how much|curious|open to|keen|let me know more|what does .* look like|demo)\b", re.I)
 HOT_LABELS = {"interested", "meeting_booked"}
+
+# Per-tick sending bounds. Campaigns are served round-robin in small slices
+# (see send_tick) so no single campaign can claim every ready inbox before
+# the next campaign gets a turn; each campaign still sends at most
+# MAX_SENDS_PER_CAMPAIGN_TICK emails per tick, as before.
+MAX_SENDS_PER_CAMPAIGN_TICK = 25
+CAMPAIGN_SLICE_SIZE = 2
+# Consecutive transient/sender-block failures in one tick that trip the
+# circuit breaker and stop the tick instead of burning more inboxes.
+TRANSIENT_FAILURE_CIRCUIT_LIMIT = 5
+# Consecutive auth failures before an inbox is marked status="error".
+AUTH_FAILURE_LIMIT = 3
+# Cooldown applied to an inbox (and retry delay for the lead) after a
+# transient or sender-block failure.
+SEND_FAILURE_BACKOFF_MINUTES = 30
+
+
+@dataclass
+class TickState:
+    """State shared by every campaign served in one send tick.
+
+    Sender dicts and remaining daily capacity are shared by reference so a
+    send (and its cooldown) by one campaign is immediately visible to the
+    next campaign in the same tick, even though each campaign fetched its
+    own sender list. Also carries the transient-failure circuit breaker.
+    """
+
+    senders_by_id: dict = field(default_factory=dict)
+    capacity: dict = field(default_factory=dict)
+    transient_failure_streak: int = 0
+    circuit_open: bool = False
+
+    def record_success(self) -> None:
+        self.transient_failure_streak = 0
+
+    def record_transient_failure(self) -> bool:
+        """Count a transient failure; return True if the breaker just tripped."""
+        self.transient_failure_streak += 1
+        if self.transient_failure_streak >= TRANSIENT_FAILURE_CIRCUIT_LIMIT:
+            self.circuit_open = True
+        return self.circuit_open
+
+
+@dataclass
+class CampaignRun:
+    """One campaign's prepared queue for a tick, consumed in slices."""
+
+    campaign: dict
+    steps: list
+    budget: int
+    senders: list
+    leads: list
+    workspace_signature: str = ""
+    index: int = 0
+    sent_now: int = 0
+
+    @property
+    def exhausted(self) -> bool:
+        return self.index >= len(self.leads) or self.sent_now >= min(self.budget, MAX_SENDS_PER_CAMPAIGN_TICK)
+
+
+_ENHANCED_CODE_RE = re.compile(r"\b([245]\.\d{1,3}\.\d{1,3})\b")
+_SMTP_CODE_RE = re.compile(r"\b([245]\d\d)\b")
+
+_AUTH_PHRASES = (
+    "authentication failed", "authentication unsuccessful", "invalid credentials",
+    "bad credentials", "app password", "authorization expired", "authorization was rejected",
+    "reconnect this gmail", "login failed", "username and password not accepted",
+)
+_SENDER_BLOCK_PHRASES = (
+    "sender address blocked", "sender blocked", "blocked for abuse", "message blocked",
+    "blocked due to spam", "spam content", "policy violation", "poor reputation",
+    "blacklisted", "blocklisted", "dnsbl", "daily sending quota", "sending quota exceeded",
+    "quota exceeded", "rate limit exceeded for sender",
+)
+_RECIPIENT_PHRASES = (
+    "user unknown", "unknown user", "no such user", "no such recipient",
+    "mailbox not found", "address not found", "recipient not found",
+    "invalid recipient", "recipient address rejected: user unknown",
+    "mailbox unavailable", "user not local", "account does not exist",
+    "no mailbox here", "invalid mailbox",
+)
+_TRANSIENT_PHRASES = (
+    "timeout", "timed out", "connection", "temporarily", "temporary failure",
+    "try again", "greylist", "graylist", "dns", "could not reach", "gateway",
+    "rate limit", "too many requests", "throttl", "mailbox full", "over quota",
+    "service unavailable", "server busy", "deferred",
+)
+
+
+def classify_send_error(error: str | Exception) -> str:
+    """Classify an SMTP send failure.
+
+    Returns one of:
+    - "recipient": the recipient address is permanently bad; suppress it.
+    - "sender_block": the receiving server rejected us (policy/reputation/
+      quota); never suppress the lead for this.
+    - "auth": sender credentials/authorization problem.
+    - "transient": temporary/infrastructure failure; retry later.
+
+    Anything unrecognised is "transient" — the safe default, since it neither
+    suppresses a possibly-good lead nor permanently errors an inbox.
+    """
+    err = str(error).lower()
+    enhanced = set(_ENHANCED_CODE_RE.findall(err))
+    codes = set(_SMTP_CODE_RE.findall(err))
+
+    if "535" in codes or "530" in codes or "5.7.8" in enhanced or any(p in err for p in _AUTH_PHRASES):
+        return "auth"
+    # 5.7.x is policy/security rejection of the sender/message, not a bad
+    # recipient (5.7.8 auth handled above). Sender-block wording wins even
+    # when it arrives with a 550, e.g. Gmail "554 5.7.1 Sender address blocked".
+    if any(code.startswith("5.7.") for code in enhanced) or any(p in err for p in _SENDER_BLOCK_PHRASES):
+        return "sender_block"
+    if enhanced & {"5.1.1", "5.1.2", "5.1.3", "5.1.4", "5.2.1", "5.5.0"}:
+        return "recipient"
+    if any(p in err for p in _RECIPIENT_PHRASES):
+        return "recipient"
+    # 553 is a mailbox-name/recipient syntax rejection in practice here.
+    if "553" in codes or "551" in codes:
+        return "recipient"
+    if codes & {"421", "450", "451", "452", "454"} or enhanced & {"4.2.2", "5.2.2"}:
+        return "transient"
+    if any(p in err for p in _TRANSIENT_PHRASES):
+        return "transient"
+    # Bare 550/554 and anything else unknown: do not suppress the lead and do
+    # not permanently error the inbox on an ambiguous error.
+    return "transient"
+
+
+async def record_sender_send_failure(sender: dict, category: str, err: str) -> None:
+    """Record a send failure against an inbox without burning it on one error.
+
+    Transient/sender-block failures only cool the inbox down. Auth failures
+    mark the inbox status="error" after AUTH_FAILURE_LIMIT consecutive
+    failures. Counts live on the sender document so they survive restarts.
+    """
+    consecutive = int(sender.get("consecutive_send_failures") or 0) + 1
+    auth_failures = int(sender.get("auth_failure_count") or 0) + (1 if category == "auth" else 0)
+    sender["consecutive_send_failures"] = consecutive
+    sender["auth_failure_count"] = auth_failures
+    sender["last_error"] = err
+    sender["next_available_at"] = now() + timedelta(minutes=SEND_FAILURE_BACKOFF_MINUTES)
+    update = {
+        "consecutive_send_failures": consecutive,
+        "auth_failure_count": auth_failures,
+        "last_error": err,
+        "last_error_at": now(),
+        "next_available_at": sender["next_available_at"],
+    }
+    if category == "auth" and auth_failures >= AUTH_FAILURE_LIMIT:
+        sender["status"] = "error"
+        update["status"] = "error"
+    await db.senders.update_one({"id": sender["id"]}, {"$set": update})
+
+
+async def record_sender_send_success(sender: dict) -> None:
+    """Clear failure counters after a successful send (only writes if needed)."""
+    if sender.get("consecutive_send_failures") or sender.get("auth_failure_count"):
+        sender["consecutive_send_failures"] = 0
+        sender["auth_failure_count"] = 0
+        await db.senders.update_one(
+            {"id": sender["id"]},
+            {"$set": {"consecutive_send_failures": 0, "auth_failure_count": 0, "last_error": ""}},
+        )
 
 
 def classify_reply(subject: str, body: str) -> str | None:
@@ -57,7 +223,7 @@ async def notify_hot_reply(user_id: str, thread_id: str, label: str, contact_nam
     })
 BOUNCE_FROM = ("mailer-daemon", "postmaster")
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
-DSN_RECIPIENT_RE = re.compile(r"(?im)^\s*(?:Final-Recipient|Original-Recipient|X-Failed-Recipients|Failed-Recipient|Original-Rcpt-To|X-Original-To)\s*:\s*(?:rfc822\s*;\s*)?([^\s;<>]+@[^\s;<>]+)")
+DSN_RECIPIENT_RE = re.compile(r"(?im)^\s*(?:Final-Recipient|Original-Recipient|X-Failed-Recipients|Failed-Recipient|Original-Rcpt-To|X-Original-To)\s*:\s*(?:rfc822\s*;\s*)?([^\s;<>\\]+@[^\s;<>\\]+)")
 BOUNCE_NARRATIVE_RE = re.compile(
     r"(?i)(?:your message to|your message (?:wasn't|was not) delivered to|"
     r"message to|email to|delivery to|"
@@ -210,18 +376,21 @@ def prioritize_due_leads(leads: list[dict], followup_priority: int) -> list[dict
     ordered: list[dict] = []
     fu_idx = nw_idx = 0
     while fu_idx < len(followups) or nw_idx < len(new_leads):
-        # At each position, keep the cumulative follow-up share as close
-        # as possible to the configured percentage.
-        target_followups = round((len(ordered) + 1) * priority / 100)
-        if fu_idx < len(followups) and fu_idx < target_followups:
-            ordered.append(followups[fu_idx])
-            fu_idx += 1
-        elif nw_idx < len(new_leads):
+        # Weighted fair queuing: serve whichever group is furthest behind
+        # its configured share. Ties go to new leads, so 50% strictly
+        # alternates new/follow-up instead of bunching follow-ups.
+        if fu_idx >= len(followups):
             ordered.append(new_leads[nw_idx])
             nw_idx += 1
-        elif fu_idx < len(followups):
+        elif nw_idx >= len(new_leads):
             ordered.append(followups[fu_idx])
             fu_idx += 1
+        elif (fu_idx + 1) / priority < (nw_idx + 1) / (100 - priority):
+            ordered.append(followups[fu_idx])
+            fu_idx += 1
+        else:
+            ordered.append(new_leads[nw_idx])
+            nw_idx += 1
     return ordered
 
 
@@ -273,21 +442,33 @@ async def lead_has_bounced_message(user_id: str, email: str, lead_id: str) -> bo
     return bool(await db.bounce_events.find_one({"user_id": user_id, "matched_recipients": normalized}, {"_id": 1}))
 
 
-async def process_campaign(c: dict) -> None:
+async def prepare_campaign(c: dict, tick: TickState) -> CampaignRun | None:
+    """Fetch one campaign's due queue and senders for this tick.
+
+    Sender dicts/capacity come from the shared TickState registry so sends
+    and cooldowns by other campaigns in the same tick are visible here.
+    """
     n = now()
     if c.get("send_days") == []:
-        return
+        return None
     steps = c.get("steps") or []
     if not steps:
-        return
+        return None
     camp_today = await db.messages.count_documents({"campaign_id": c["id"], "sent_at": {"$gte": start_of_today()}})
     budget = c.get("daily_limit", 50) - camp_today
     if budget <= 0:
-        return
-    senders = await db.senders.find({"id": {"$in": c.get("sender_ids", [])}, "status": {"$in": ["active", "demo"]}}, {"_id": 0}).to_list(100)
-    if not senders:
-        return
-    capacity = {s["id"]: int(s.get("daily_limit") or 0) - await sent_today(s["id"]) for s in senders}
+        return None
+    fetched = await db.senders.find({"id": {"$in": c.get("sender_ids", [])}, "status": {"$in": ["active", "demo"]}}, {"_id": 0}).to_list(100)
+    if not fetched:
+        return None
+    senders = []
+    for sender in fetched:
+        canonical = tick.senders_by_id.get(sender["id"])
+        if canonical is None:
+            canonical = sender
+            tick.senders_by_id[sender["id"]] = canonical
+            tick.capacity[sender["id"]] = int(sender.get("daily_limit") or 0) - await sent_today(sender["id"])
+        senders.append(canonical)
     due_filter = {
         "campaign_id": c["id"],
         "status": {"$in": ["pending", "in_progress"]},
@@ -316,10 +497,33 @@ async def process_campaign(c: dict) -> None:
     # Fetch the workspace default signature once per campaign tick; used as a fallback below.
     user = await db.users.find_one({"id": c["user_id"]}, {"_id": 0, "default_signature": 1})
     workspace_signature = ((user or {}).get("default_signature") or "").strip()
-    sent_now = 0
-    for lead in leads:
-        if sent_now >= min(budget, 25):
+    return CampaignRun(
+        campaign=c, steps=steps, budget=budget, senders=senders,
+        leads=leads, workspace_signature=workspace_signature,
+    )
+
+
+async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: int) -> int:
+    """Send up to ``max_sends`` emails for one campaign; returns sends made.
+
+    The lead pointer advances past skipped leads so later slices in the same
+    tick never rescan them. Per-campaign tick cap, daily budget, follow-up
+    priority order, per-inbox limits/cooldowns and send windows are all
+    preserved from the pre-round-robin engine.
+    """
+    c = run.campaign
+    steps = run.steps
+    senders = run.senders
+    capacity = tick.capacity
+    workspace_signature = run.workspace_signature
+    sent_in_slice = 0
+    while run.index < len(run.leads):
+        if tick.circuit_open:
             break
+        if sent_in_slice >= max_sends or run.sent_now >= min(run.budget, MAX_SENDS_PER_CAMPAIGN_TICK):
+            break
+        lead = run.leads[run.index]
+        run.index += 1
         # Re-read immediately before processing: the queue snapshot may predate
         # a reply sync that has already suppressed this lead.
         fresh_lead = await db.leads.find_one(
@@ -339,7 +543,7 @@ async def process_campaign(c: dict) -> None:
             continue
         if not in_send_window(c, lead):
             continue
-        avail = [s for s in senders if capacity.get(s["id"], 0) > 0 and sender_ready(s) and sender_started(c, s, lead)]
+        avail = [s for s in senders if s.get("status") in ("active", "demo") and capacity.get(s["id"], 0) > 0 and sender_ready(s) and sender_started(c, s, lead)]
         if not avail:
             # This lead cannot send right now, but do not block other due leads
             # that may have a sender with available capacity.
@@ -426,13 +630,31 @@ async def process_campaign(c: dict) -> None:
                                       plain_only=plain_only)
         except Exception as e:  # noqa: BLE001
             err = str(e)[:300]
-            log.warning("send failed %s -> %s: %s", sender["email"], lead["email"], err)
-            if "recipient" in err.lower() or "550" in err or "553" in err:
+            category = classify_send_error(e)
+            log.warning("send failed %s -> %s: %s [%s]", sender["email"], lead["email"], err, category)
+            if category == "recipient":
+                # The provider answered, so this is not an infrastructure
+                # failure and must not count toward the circuit breaker.
+                tick.record_success()
                 await suppress_bounced_recipient(c["user_id"], lead["email"], lead.get("id"))
                 await sync_outreach_lead_to_crm(c["user_id"], {**lead, "status": "bounced"})
+            elif category == "auth":
+                await record_sender_send_failure(sender, category, err)
+                # Lead stays due; another inbox can try it on a later tick.
             else:
-                await db.senders.update_one({"id": sender["id"]}, {"$set": {"status": "error", "last_error": err}})
-                senders = [s for s in senders if s["id"] != sender["id"]]
+                # Transient or sender-block: cool the inbox down, back the
+                # lead off, never suppress it, and trip the breaker if many
+                # sends fail this way in a row (gateway/DNS outage).
+                await record_sender_send_failure(sender, category, err)
+                await db.leads.update_one(
+                    {"id": lead["id"], "user_id": c["user_id"]},
+                    {"$set": {"next_send_at": now() + timedelta(minutes=SEND_FAILURE_BACKOFF_MINUTES)}},
+                )
+                if tick.record_transient_failure():
+                    log.warning(
+                        "send circuit breaker tripped after %s consecutive transient failures; stopping tick",
+                        tick.transient_failure_streak,
+                    )
             continue
         await db.messages.insert_one({
             "id": mid, "user_id": c["user_id"], "campaign_id": c["id"], "lead_id": lead["id"],
@@ -442,7 +664,10 @@ async def process_campaign(c: dict) -> None:
             "last_clicked_at": None, "replied_at": None, "bounced": False,
         })
         capacity[sender["id"]] -= 1
-        sent_now += 1
+        run.sent_now += 1
+        sent_in_slice += 1
+        tick.record_success()
+        await record_sender_send_success(sender)
         # gap: this inbox rests a random min–max minutes before its next email (any campaign)
         lo, hi = gap_range(c)
         sender["next_available_at"] = now() + timedelta(seconds=random.uniform(lo * 60, hi * 60))
@@ -459,17 +684,79 @@ async def process_campaign(c: dict) -> None:
             upd.update(status="in_progress", next_send_at=now() + timedelta(days=steps[nxt].get("delay_days", 1)) + jitter)
         await db.leads.update_one({"id": lead["id"]}, {"$set": upd})
         await sync_outreach_lead_to_crm(c["user_id"], {**lead, **upd})
-    remaining = await db.leads.count_documents({"campaign_id": c["id"], "status": {"$in": ["pending", "in_progress"]}})
+    return sent_in_slice
+
+
+async def finalize_campaign(run: CampaignRun) -> None:
+    remaining = await db.leads.count_documents({"campaign_id": run.campaign["id"], "status": {"$in": ["pending", "in_progress"]}})
     if remaining == 0:
-        await db.campaigns.update_one({"id": c["id"]}, {"$set": {"status": "completed"}})
+        await db.campaigns.update_one({"id": run.campaign["id"]}, {"$set": {"status": "completed"}})
+
+
+async def process_campaign(c: dict) -> None:
+    """Process one campaign for a full tick slice budget (single-campaign path)."""
+    tick = TickState()
+    run = await prepare_campaign(c, tick)
+    if run is None:
+        return
+    await process_campaign_slice(run, tick, MAX_SENDS_PER_CAMPAIGN_TICK)
+    await finalize_campaign(run)
+
+
+_tick_rotation = 0
 
 
 async def send_tick() -> None:
-    async for c in db.campaigns.find({"status": "active"}, {"_id": 0}):
+    """Serve all active campaigns round-robin in small slices.
+
+    Previously campaigns ran sequentially, each sending up to 25 emails and
+    putting every used inbox on cooldown, so the first campaign monopolised
+    shared inboxes and later campaigns starved. Now each campaign sends at
+    most CAMPAIGN_SLICE_SIZE emails per pass, sharing one TickState (sender
+    cooldowns/capacity/circuit breaker), until every campaign reaches its
+    per-tick cap or runs out of due leads. The starting campaign rotates
+    each tick so slice order does not systematically favour one campaign.
+    """
+    global _tick_rotation
+    campaigns = await db.campaigns.find({"status": "active"}, {"_id": 0}).to_list(500)
+    if not campaigns:
+        return
+    tick = TickState()
+    runs: list[CampaignRun] = []
+    for c in campaigns:
         try:
-            await process_campaign(c)
+            run = await prepare_campaign(c, tick)
         except Exception:  # noqa: BLE001
-            log.exception("campaign %s failed", c.get("id"))
+            log.exception("campaign %s failed to prepare", c.get("id"))
+            continue
+        if run is not None:
+            runs.append(run)
+    if runs:
+        start = _tick_rotation % len(runs)
+        _tick_rotation += 1
+        runs = runs[start:] + runs[:start]
+    while runs and not tick.circuit_open:
+        progressed = False
+        for run in runs:
+            if tick.circuit_open:
+                break
+            if run.exhausted:
+                continue
+            before = (run.index, run.sent_now)
+            try:
+                await process_campaign_slice(run, tick, CAMPAIGN_SLICE_SIZE)
+            except Exception:  # noqa: BLE001
+                log.exception("campaign %s failed", run.campaign.get("id"))
+                run.index = len(run.leads)  # do not retry a crashing campaign this tick
+            if (run.index, run.sent_now) != before:
+                progressed = True
+        if not progressed:
+            break
+    for run in runs:
+        try:
+            await finalize_campaign(run)
+        except Exception:  # noqa: BLE001
+            log.exception("campaign %s failed to finalize", run.campaign.get("id"))
 
 
 async def record_reply(user_id: str, lead: dict, sender_id: str, subject: str, body: str,
@@ -520,19 +807,27 @@ async def record_reply(user_id: str, lead: dict, sender_id: str, subject: str, b
             campaign_name=campaign.get("name", ""), subject=subject, body=body, received_at=at,
         )
     # Every inbound reply counts in campaign analytics, including out-of-office
-    # and unclassified replies. Mark all prior campaign messages for this address.
-    lead_ids = await db.leads.distinct("id", {"user_id": user_id, "email": lead_email})
-    await db.messages.update_many(
-        {"user_id": user_id, "lead_id": {"$in": lead_ids}, "replied_at": None},
-        {"$set": {"replied_at": at}},
-    )
-    last = await db.messages.find(
-        {"user_id": user_id, "lead_id": lead["id"], "replied_at": at},
-        {"_id": 0, "id": 1},
-    ).sort("sent_at", -1).to_list(1)
-    if last:
+    # and unclassified replies. Attribute it to the latest sent message only,
+    # so per-step reply counts sum to unique replies instead of double-counting
+    # every prior step. Suppression above is unchanged (always stop).
+    if await mark_latest_message_replied(user_id, lead["id"], at):
         await db.campaigns.update_one({"id": lead["campaign_id"]}, {"$inc": {"replies": 1}})
     return True
+
+
+async def mark_latest_message_replied(user_id: str, lead_id: str, at) -> bool:
+    """Mark only the lead's most recent unreplied sent message as replied."""
+    latest = await db.messages.find(
+        {"user_id": user_id, "lead_id": lead_id, "replied_at": None},
+        {"_id": 0, "id": 1},
+    ).sort("sent_at", -1).to_list(1)
+    if not latest:
+        return False
+    result = await db.messages.update_one(
+        {"id": latest[0]["id"], "user_id": user_id, "replied_at": None},
+        {"$set": {"replied_at": at}},
+    )
+    return bool(getattr(result, "modified_count", 0))
 
 
 async def _sync_sender_unlocked(sender: dict) -> int:
