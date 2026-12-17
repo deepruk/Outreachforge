@@ -972,12 +972,19 @@ async def _sync_sender_unlocked(sender: dict) -> int:
         total += await _process_inbound(sender, msgs)
         if max_uid != cursor:
             cursor = max_uid
-            fields = {"last_uid": cursor, "last_synced_at": now()}
+            fields = {"last_uid": cursor}
             if sender.get("auth_type") == "google_oauth":
                 fields["gmail_history_id"] = str(cursor)
             await db.senders.update_one({"id": sender["id"]}, {"$set": fields})
         if len(msgs) < 200:
             break
+    # A completed check is a successful sync even when no new mail arrived:
+    # always stamp last_synced_at and clear any stale error, otherwise quiet
+    # inboxes look hours stale in Sender Accounts while sync is healthy.
+    fields = {"last_synced_at": now(), "last_error": ""}
+    if sender.get("status") == "error":
+        fields["status"] = "active"  # recovered (e.g. re-authorized Google)
+    await db.senders.update_one({"id": sender["id"]}, {"$set": fields})
     return total
 
 
@@ -1160,6 +1167,8 @@ async def _sync_sender_safely(sender: dict, user_id: str | None = None) -> tuple
             safe = "Inbox sign-in failed; reconnect this account."
         else:
             safe = "Inbox sync failed; will retry automatically."
+        # Record the failure but keep last_synced_at: it means "last
+        # successful check", so a failing inbox honestly ages in the UI.
         await db.senders.update_one(
             {"id": sender["id"], "user_id": owner_id},
             {"$set": {"last_error": safe}},
@@ -1168,8 +1177,12 @@ async def _sync_sender_safely(sender: dict, user_id: str | None = None) -> tuple
 
 
 async def _sync_sender_batch(senders: list[dict], user_id: str | None = None,
-                             concurrency: int = 8) -> tuple[int, list[str]]:
-    """Run independent inboxes concurrently with a bounded connection count."""
+                             concurrency: int = 8) -> tuple[int, list[str], int, int]:
+    """Run independent inboxes concurrently with a bounded connection count.
+
+    Returns (replies, errors, synced, failed) so cycle logs can prove every
+    inbox was actually checked, not just scanned.
+    """
     semaphore = asyncio.Semaphore(concurrency)
 
     async def run_one(sender: dict) -> tuple[int, str | None]:
@@ -1182,7 +1195,8 @@ async def _sync_sender_batch(senders: list[dict], user_id: str | None = None,
         f"{sender.get('email', 'unknown inbox')}: {error}"
         for sender, (_, error) in zip(senders, results) if error
     ]
-    return total, errors
+    failed = sum(1 for _, error in results if error)
+    return total, errors, len(senders) - failed, failed
 
 
 async def sync_user(user_id: str) -> tuple[int, list[str]]:
@@ -1190,7 +1204,8 @@ async def sync_user(user_id: str) -> tuple[int, list[str]]:
         {"user_id": user_id, "$or": [{"imap_host": {"$ne": ""}}, {"auth_type": "google_oauth"}],
          "status": {"$in": ["active", "error"]}}, {"_id": 0}
     ).to_list(500)
-    return await _sync_sender_batch(senders, user_id)
+    total, errors, _synced, _failed = await _sync_sender_batch(senders, user_id)
+    return total, errors
 
 
 async def sync_tick() -> None:
@@ -1198,26 +1213,45 @@ async def sync_tick() -> None:
         {"$or": [{"imap_host": {"$ne": ""}}, {"auth_type": "google_oauth"}],
          "status": "active", "user_id": {"$exists": True, "$ne": ""}}, {"_id": 0}
     ).to_list(500)
-    total, errors = await _sync_sender_batch(senders, concurrency=8)
+    total, errors, synced, failed = await _sync_sender_batch(senders, concurrency=8)
     # Per-user breakdown: the UI counts one workspace's inboxes, this tick
     # counts every workspace's — the source of the old 42-vs-48 confusion.
     by_user: dict[str, int] = {}
     for sender in senders:
         by_user[sender.get("user_id", "?")] = by_user.get(sender.get("user_id", "?"), 0) + 1
-    log.info("inbox sync cycle complete: inboxes=%s users=%s replies=%s errors=%s",
-             len(senders), len(by_user), total, len(errors))
+    log.info("inbox sync cycle complete: inboxes=%s synced=%s failed=%s skipped=%s "
+             "users=%s replies=%s errors=%s",
+             len(senders), synced, failed, len(senders) - synced - failed,
+             len(by_user), total, len(errors))
     for error in errors:
         log.warning("inbox sync: %s", error)
 
 
-async def run_forever() -> None:
-    i = 0
+async def _sync_loop() -> None:
+    """Reply sync on its own loop so a busy send tick cannot starve it.
+
+    Previously sync ran inline every 4th send-loop iteration; while sending
+    was active each send_tick took minutes, stretching sync cadence to
+    32-43 minutes (observed 2026-12-17/18). Per-sender locks still prevent
+    manual + background sync of the same mailbox overlapping.
+    """
+    interval = max(30, int(os.environ.get("IMAP_SYNC_INTERVAL_SECONDS", "120")))
     while True:
         try:
-            await send_tick()
-            if i % 4 == 0:  # Reply sync immediately on startup, then approximately every 2 minutes
-                await sync_tick()
+            await sync_tick()
         except Exception:  # noqa: BLE001
-            log.exception("engine tick failed")
-        i += 1
-        await asyncio.sleep(30)
+            log.exception("inbox sync tick failed")
+        await asyncio.sleep(interval)
+
+
+async def run_forever() -> None:
+    sync_task = asyncio.create_task(_sync_loop())
+    try:
+        while True:
+            try:
+                await send_tick()
+            except Exception:  # noqa: BLE001
+                log.exception("engine tick failed")
+            await asyncio.sleep(30)
+    finally:
+        sync_task.cancel()
