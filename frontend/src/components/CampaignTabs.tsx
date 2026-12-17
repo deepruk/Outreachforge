@@ -955,7 +955,7 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
     requestAnimationFrame(() => { el.focus(); el.setSelectionRange(a + token.length, a + token.length); });
   };
   const add = () => {
-    setSteps([...steps, { id: `new-${uid()}`, subject: "", subject_b: "", ab_winner: null, body: "Hi {{first_name}},\n\n", delay_days: 3, preheader: "", track_opens: null, track_clicks: null }]);
+    setSteps([...steps, { id: `new-${uid()}`, subject: "", subject_b: "", ab_winner: null, body: "Hi {{first_name}},\n\n", body_b: "", delay_days: 3, preheader: "", track_opens: null, track_clicks: null }]);
     setActive(steps.length);
   };
   const remove = (i: number) => {
@@ -981,7 +981,7 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
         sender_id: testSenderId,
         subject: previewB && cur?.subject_b.trim() ? cur.subject_b : (cur?.subject ?? ""),
         first_subject: firstSubject,
-        body: cur?.body ?? "",
+        body: previewB && cur?.body_b.trim() ? cur.body_b : (cur?.body ?? ""),
         preheader: cur?.preheader ?? "",
         step_index: active,
         include_unsubscribe: campaign.include_unsubscribe,
@@ -1011,7 +1011,7 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
     const initial: Step = { ...cur, subject: r.subject || cur.subject, body: r.body || cur.body, preheader: r.preheader || cur.preheader };
     const nextSteps: Step[] = (r.followups || []).map((f) => ({
       id: crypto.randomUUID(), subject: f.subject || "", subject_b: "", ab_winner: null,
-      body: f.body || "", delay_days: 3, preheader: f.preheader || "",
+      body: f.body || "", body_b: "", delay_days: 3, preheader: f.preheader || "",
       track_opens: null, track_clicks: null,
     }));
     setSteps((prev) => [...prev.slice(0, active), initial, ...nextSteps]);
@@ -1049,7 +1049,7 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-cyan">
                   Step {i + 1}
-                  {s.subject_b.trim() && <span className="rounded bg-amber-500/15 px-1.5 py-px text-[10px] text-amber-300" data-testid={`sequence-step-ab-badge-${i}`}>A/B{s.ab_winner ? ` · ${s.ab_winner.toUpperCase()} won` : ""}</span>}
+                  {(s.subject_b.trim() || s.body_b.trim()) && <span className="rounded bg-amber-500/15 px-1.5 py-px text-[10px] text-amber-300" data-testid={`sequence-step-ab-badge-${i}`}>A/B{s.ab_winner ? ` · ${s.ab_winner.toUpperCase()} won` : ""}</span>}
                 </span>
                 {steps.length > 1 && (
                   <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); remove(i); }} className="rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-red-300" data-testid={`sequence-step-delete-${i}`}>
@@ -1106,26 +1106,28 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
               )}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <Label>{cur.subject_b || abOpen[cur.id] ? "Subject A" : "Subject"}</Label>
-                  {!cur.subject_b && !abOpen[cur.id] && (
+                  <Label>{cur.subject_b || cur.body_b || abOpen[cur.id] ? "Subject A" : "Subject"}</Label>
+                  {!cur.subject_b && !cur.body_b && !abOpen[cur.id] && (
                     <button type="button" onClick={() => setAbOpen({ ...abOpen, [cur.id]: true })} className="text-xs font-medium text-amber-300 hover:underline" data-testid="step-add-ab-button">
-                      + A/B test subject
+                      + A/B test
                     </button>
                   )}
                 </div>
                 <Input value={cur.subject} onChange={(e) => patch({ subject: e.target.value })} placeholder={active > 0 ? "Leave empty to reply in the same thread" : "Subject line"} data-testid="step-subject-input" />
               </div>
-              {(cur.subject_b || abOpen[cur.id]) && (
+              {(cur.subject_b || cur.body_b || abOpen[cur.id]) && (
                 <div className="space-y-1.5 rounded-lg border border-amber-500/20 bg-amber-500/[0.04] p-3" data-testid="step-ab-panel">
                   <div className="flex items-center justify-between">
                     <Label>Subject B</Label>
-                    <button type="button" onClick={() => { patch({ subject_b: "", ab_winner: null }); setAbOpen({ ...abOpen, [cur.id]: false }); }} className="text-xs text-muted-foreground hover:text-red-300" data-testid="step-remove-ab-button">Remove test</button>
+                    <button type="button" onClick={() => { patch({ subject_b: "", body_b: "", ab_winner: null }); setAbOpen({ ...abOpen, [cur.id]: false }); }} className="text-xs text-muted-foreground hover:text-red-300" data-testid="step-remove-ab-button">Remove test</button>
                   </div>
-                  <Input value={cur.subject_b} onChange={(e) => patch({ subject_b: e.target.value })} placeholder="Alternative subject line" data-testid="step-subject-b-input" />
+                  <Input value={cur.subject_b} onChange={(e) => patch({ subject_b: e.target.value })} placeholder="Alternative subject line (optional — leave empty to reuse Subject A)" data-testid="step-subject-b-input" />
+                  <Label>Body B</Label>
+                  <Textarea value={cur.body_b} onChange={(e) => patch({ body_b: e.target.value })} rows={8} className="font-mono text-[13px] leading-relaxed" placeholder="Alternative email body (optional — leave empty to reuse Body A). Merge tags like {{first_name}} work here too." data-testid="step-body-b-input" />
                   <p className="text-xs text-muted-foreground">
                     {cur.ab_winner
-                      ? <span className="text-emerald-300" data-testid="step-ab-winner">Subject {cur.ab_winner.toUpperCase()} won on reply rate — now sent to everyone. Edit a subject to restart the test.</span>
-                      : "Leads are split 50/50. After each version reaches 100 sends and enough replies arrive, the one with the higher reply rate is sent to everyone else."}
+                      ? <span className="text-emerald-300" data-testid="step-ab-winner">Variant {cur.ab_winner.toUpperCase()} won on reply rate — now sent to everyone. Edit a subject or body to restart the test.</span>
+                      : "Leads are split 50/50 between variant A (Subject A + Body A) and variant B (Subject B + Body B). Empty B fields fall back to A, so you can test subject only, body only, or both. After each version reaches 100 sends and enough replies arrive, the one with the higher reply rate is sent to everyone else."}
                   </p>
                 </div>
               )}
@@ -1174,7 +1176,7 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
               </div>
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Label>Body</Label>
+                  <Label>{cur.subject_b || cur.body_b || abOpen[cur.id] ? "Body A" : "Body"}</Label>
                   <div className="flex flex-wrap gap-1">
                     {vars.map((v) => (
                       <button key={v} type="button" onClick={() => insertVar(`{{${v}}}`)} className="rounded-md border border-input bg-muted px-2 py-0.5 font-mono text-[11px] text-cyan transition-colors hover:border-cyan-500/50" data-testid={`insert-var-${v}`}>
@@ -1187,7 +1189,7 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
                   </div>
                 </div>
                 <Textarea ref={bodyRef} value={cur.body} onChange={(e) => patch({ body: e.target.value })} onBlur={(e) => { lastSel.current = e.currentTarget.selectionStart; }} rows={11} className="font-mono text-[13px] leading-relaxed" data-testid="step-body-input" />
-                <p className="text-xs text-muted-foreground">Plain text. Use <span className="font-mono">{"{{field|fallback}}"}</span> for a default when a value is empty, and <span className="font-mono text-violet-200">{"{a|b|c}"}</span> spintax so each send picks a random option{countVariants(cur.subject + cur.body) > 1 && <span className="text-violet-200" data-testid="spintax-variant-count"> ({countVariants(cur.subject + cur.subject_b + cur.body).toLocaleString()} combinations)</span>}. Links are tracked when click tracking is on.</p>
+                <p className="text-xs text-muted-foreground">Plain text. Use <span className="font-mono">{"{{field|fallback}}"}</span> for a default when a value is empty, and <span className="font-mono text-violet-200">{"{a|b|c}"}</span> spintax so each send picks a random option{countVariants(cur.subject + cur.body) > 1 && <span className="text-violet-200" data-testid="spintax-variant-count"> ({countVariants(cur.subject + cur.subject_b + cur.body + cur.body_b).toLocaleString()} combinations)</span>}. Links are tracked when click tracking is on.</p>
               </div>
             </div>
           </Panel>
@@ -1198,7 +1200,7 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
             action={
               <div className="flex items-center gap-2">
                 <Button type="button" variant="ghost" size="xs" onClick={() => setShuffle((x) => x + 1)} data-testid="preview-shuffle-button"><Shuffle className="size-3.5" />Shuffle</Button>
-                {cur.subject_b.trim() && (
+                {(cur.subject_b.trim() || cur.body_b.trim()) && (
               <div className="flex gap-1 rounded-md border border-border p-0.5">
                 {[false, true].map((b) => (
                   <button key={String(b)} type="button" onClick={() => setPreviewB(b)} data-testid={`preview-variant-${b ? "b" : "a"}`}
@@ -1224,8 +1226,8 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
               <p className="text-xs text-muted-foreground">To: <span className="font-mono text-foreground/75">{previewValues.email}</span></p>
               <p className="mt-1 font-medium text-foreground" data-testid="preview-subject">{render(previewB && cur.subject_b.trim() ? cur.subject_b : cur.subject) || `Re: ${render(firstSubject)}`}</p>
               <div className="mt-4 whitespace-pre-wrap rounded-lg border border-border bg-background p-4 leading-relaxed text-foreground/75" data-testid="preview-body">
-                {render(cur.body)}
-                {campaign.include_unsubscribe && !cur.body.includes("unsubscribe_link") && <span className="text-muted-foreground">{"\n\n--\nNot interested? Unsubscribe here: https://…/unsubscribe"}</span>}
+                {render(previewB && cur.body_b.trim() ? cur.body_b : cur.body)}
+                {campaign.include_unsubscribe && !(previewB && cur.body_b.trim() ? cur.body_b : cur.body).includes("unsubscribe_link") && <span className="text-muted-foreground">{"\n\n--\nNot interested? Unsubscribe here: https://…/unsubscribe"}</span>}
               </div>
             </div>
           </Panel>

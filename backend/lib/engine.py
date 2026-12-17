@@ -364,8 +364,8 @@ async def deliver(sender: dict, to: str, subject: str, html: str, text: str, in_
 
 
 async def pick_variant(c: dict, idx: int, step: dict) -> str:
-    """A/B subject: split evenly, then lock in the higher reply rate (opens are machine-inflated)."""
-    if not (step.get("subject_b") or "").strip():
+    """A/B test (subject and/or body): split evenly, then lock in the higher reply rate (opens are machine-inflated)."""
+    if not (step.get("subject_b") or "").strip() and not (step.get("body_b") or "").strip():
         return "a"
     winner, sent = await decide_winner(c, idx, step)
     if winner:
@@ -374,7 +374,7 @@ async def pick_variant(c: dict, idx: int, step: dict) -> str:
 
 
 async def decide_winner(c: dict, idx: int, step: dict) -> tuple[str | None, dict]:
-    """Lock in the higher-reply-rate subject once sample guards are met."""
+    """Lock in the higher-reply-rate variant once sample guards are met."""
     if step.get("ab_winner") in ("a", "b"):
         return step["ab_winner"], {"a": 0, "b": 0}
     base = {"campaign_id": c["id"], "step_index": idx}
@@ -683,11 +683,13 @@ async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: i
         variant = await pick_variant(c, idx, step)
         mid = new_id()
         unsub_url = f"{base_url()}/api/u/{mid}"
-        raw_subject = step.get("subject_b") if variant == "b" else step.get("subject")
+        raw_subject = (step.get("subject_b") if variant == "b" and (step.get("subject_b") or "").strip()
+                       else step.get("subject"))
         subject = mailer.spin(mailer.render_vars(raw_subject or "", lead))
         if not subject.strip():
             subject = "Re: " + (first["subject"] if first else "Quick question")
-        raw_body = step.get("body") or ""
+        raw_body = (step.get("body_b") if variant == "b" and (step.get("body_b") or "").strip()
+                    else step.get("body")) or ""
         body = mailer.spin(mailer.render_vars(raw_body, lead, {"unsubscribe_link": unsub_url}))
         # Per-inbox signature rotation — stable per lead so follow-ups keep the same sign-off.
         sigs = [s for s in (sender.get("signatures") or []) if (s or "").strip()]

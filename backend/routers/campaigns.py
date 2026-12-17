@@ -90,8 +90,10 @@ async def update_campaign(cid: str, body: CampaignUpdate, user: dict = Depends(c
         steps = []
         for s in upd["steps"]:
             prev = old.get(s["id"])
-            # any subject edit restarts that step's A/B test
-            if not prev or prev.get("subject") != s["subject"] or prev.get("subject_b", "") != s["subject_b"] or not s["subject_b"].strip():
+            # any subject/body edit restarts that step's A/B test
+            if (not prev or prev.get("subject") != s["subject"] or prev.get("subject_b", "") != s["subject_b"]
+                    or prev.get("body", "") != s["body"] or prev.get("body_b", "") != s["body_b"]
+                    or (not s["subject_b"].strip() and not s["body_b"].strip())):
                 s["ab_winner"] = None
             steps.append({**s, "id": s["id"] if prev else new_id()})
         upd["steps"] = steps
@@ -237,7 +239,7 @@ async def delete_campaign(cid: str, user: dict = Depends(current_user)):
 async def campaign_analytics(cid: str, days: int = Query(14, ge=1, le=365), user: dict = Depends(current_user)):
     c = await _get(user, cid)
     for i, st in enumerate(c.get("steps") or []):
-        if (st.get("subject_b") or "").strip():
+        if (st.get("subject_b") or "").strip() or (st.get("body_b") or "").strip():
             await decide_winner(c, i, st)
     msgs = await db.messages.find({"campaign_id": cid}, PROJ).to_list(200000)
     leads = await db.leads.count_documents({"campaign_id": cid})

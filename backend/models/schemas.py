@@ -122,6 +122,7 @@ class Step(BaseModel):
     subject_b: str = ""
     ab_winner: Optional[Literal["a", "b"]] = None
     body: str = ""
+    body_b: str = ""
     delay_days: int = Field(default=0, ge=0, le=60)
     preheader: str = ""
     track_opens: Optional[bool] = None
@@ -283,6 +284,7 @@ class SeriesPoint(BaseModel):
 class VariantStat(BaseModel):
     variant: Literal["a", "b"]
     subject: str
+    body_preview: str = ""
     sent: int = 0
     opened: int = 0
     open_rate: float = 0

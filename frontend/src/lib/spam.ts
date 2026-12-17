@@ -11,7 +11,7 @@ export interface SpamItem {
   title: string;
   hint: string;
   fix?: {
-    kind: "subject" | "body" | "preheader";
+    kind: "subject" | "body" | "body_b" | "preheader";
     newValue: string; // transformed value when the fix is applied
     label: string;
   };
@@ -124,56 +124,58 @@ function subjectItems(subject: string, labelSuffix = ""): SpamItem[] {
 }
 
 // ------- body rules -----------------------------------------------------
-function bodyItems(body: string): SpamItem[] {
+function bodyItems(body: string, labelSuffix = ""): SpamItem[] {
+  const idSfx = labelSuffix ? `-${labelSuffix}` : "";
+  const lbl = labelSuffix ? ` ${labelSuffix}` : "";
   const items: SpamItem[] = [];
   const b = body ?? "";
   const trimmed = b.trim();
   if (!trimmed) {
-    items.push({ id: "body-missing", level: "critical", title: "Body is empty", hint: "Write at least a 2-paragraph message." });
+    items.push({ id: `body-missing${idSfx}`, level: "critical", title: `Body${lbl} is empty`, hint: "Write at least a 2-paragraph message." });
     return items;
   }
-  if (trimmed.length < 60) items.push({ id: "body-short", level: "warning", title: "Body is very short", hint: "Cold emails under 60 chars look like a one-liner blast. Aim for 60–180 words." });
-  else if (trimmed.length > 2200) items.push({ id: "body-long", level: "info", title: "Body is long", hint: "Over ~2200 chars gets clipped by Gmail; shorter is often better." });
+  if (trimmed.length < 60) items.push({ id: `body-short${idSfx}`, level: "warning", title: `Body${lbl} is very short`, hint: "Cold emails under 60 chars look like a one-liner blast. Aim for 60–180 words." });
+  else if (trimmed.length > 2200) items.push({ id: `body-long${idSfx}`, level: "info", title: `Body${lbl} is long`, hint: "Over ~2200 chars gets clipped by Gmail; shorter is often better." });
 
   // Links
   const urls = trimmed.match(URL_RE) || [];
-  if (urls.length > 3) items.push({ id: "body-links", level: "warning", title: `${urls.length} links in body`, hint: "Three or more links materially raise spam scores. Keep it to one or two." });
+  if (urls.length > 3) items.push({ id: `body-links${idSfx}`, level: "warning", title: `${urls.length} links in body${lbl}`, hint: "Three or more links materially raise spam scores. Keep it to one or two." });
   const shorteners = urls.filter((u) => SHORT_LINKS.some((d) => u.includes(d)));
-  if (shorteners.length) items.push({ id: "body-shorteners", level: "critical", title: `URL shortener detected (${shorteners[0]})`, hint: "Shorteners like bit.ly/tinyurl are a top spam signal in cold outreach." });
+  if (shorteners.length) items.push({ id: `body-shorteners${idSfx}`, level: "critical", title: `URL shortener detected (${shorteners[0]})`, hint: "Shorteners like bit.ly/tinyurl are a top spam signal in cold outreach." });
 
   // CAPS ratio across letters
   const letters = trimmed.replace(/[^A-Za-z]/g, "");
   if (letters.length >= 40) {
     const caps = letters.replace(/[^A-Z]/g, "").length;
     const ratio = caps / letters.length;
-    if (ratio > 0.3) items.push({ id: "body-caps", level: "warning", title: "Too much CAPS in body", hint: "Lower-case the shouting — keeps you out of promotions." });
+    if (ratio > 0.3) items.push({ id: `body-caps${idSfx}`, level: "warning", title: `Too much CAPS in body${lbl}`, hint: "Lower-case the shouting — keeps you out of promotions." });
   }
 
   // Personalization: looks for {{ var }}
-  if (!VAR_RE.test(b)) items.push({ id: "body-no-vars", level: "info", title: "No {{variable}} in body", hint: "Add {{first_name}} or {{company}} so each email reads bespoke." });
+  if (!VAR_RE.test(b)) items.push({ id: `body-no-vars${idSfx}`, level: "info", title: `No {{variable}} in body${lbl}`, hint: "Add {{first_name}} or {{company}} so each email reads bespoke." });
 
   // Spam words
   const lower = trimmed.toLowerCase();
   const hit = SPAM_WORDS.find((w) => lower.includes(w));
-  if (hit) items.push({ id: `body-spam-${hit}`, level: "warning", title: `Spam-trigger phrase in body: "${hit}"`, hint: "Phrase it as a question or a concrete value prop instead." });
+  if (hit) items.push({ id: `body-spam-${hit}${idSfx}`, level: "warning", title: `Spam-trigger phrase in body${lbl}: "${hit}"`, hint: "Phrase it as a question or a concrete value prop instead." });
 
   // Stacked punctuation inside body
   if (/[!]{3,}/.test(b)) {
     items.push({
-      id: "body-punct",
+      id: `body-punct${idSfx}`,
       level: "warning",
-      title: "Exclamation flood in body",
+      title: `Exclamation flood in body${lbl}`,
       hint: "Multiple exclamation marks in a row = promotional feel.",
-      fix: { kind: "body", newValue: b.replace(/!{2,}/g, "!"), label: "Collapse to one !" },
+      fix: { kind: labelSuffix ? "body_b" : "body", newValue: b.replace(/!{2,}/g, "!"), label: "Collapse to one !" },
     });
   }
 
   // "Click here"
   if (/\bclick here\b/i.test(b)) {
     items.push({
-      id: "body-click-here",
+      id: `body-click-here${idSfx}`,
       level: "warning",
-      title: '"Click here" link text',
+      title: `"Click here" link text${lbl ? ` in body${lbl}` : ""}`,
       hint: 'Spam filters flag "click here"; use the real anchor text instead.',
     });
   }
@@ -185,6 +187,7 @@ export function scoreStep(step: Step, index: number): StepScore {
   items.push(...subjectItems(step.subject));
   if (step.subject_b) items.push(...subjectItems(step.subject_b, "B"));
   items.push(...bodyItems(step.body));
+  if ((step.body_b ?? "").trim()) items.push(...bodyItems(step.body_b, "B"));
   if ((step.preheader ?? "").length > 110) {
     items.push({ id: "pre-long", level: "info", title: "Preheader is long", hint: "Gmail cuts preheader around 90 chars on mobile." });
   }
