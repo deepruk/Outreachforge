@@ -70,6 +70,12 @@ export interface SenderUpdate {
   signatures?: string[];
 }
 
+export interface DnsAuthDomain {
+  domain: string; inboxes: number; overall: string;
+  spf: string; dkim: string; dmarc: string; mx: string;
+  details: Record<string, string>;
+}
+
 export interface Sender {
   id: string;
   auth_type?: "smtp" | "google_oauth" | string;
@@ -82,6 +88,7 @@ export interface Sender {
   imap_port: number;
   daily_limit: number;
   effective_limit: number;
+  ramp_enabled?: boolean;
   signatures: string[];
   sending_health: number;
   bounce_rate_14d: number;
@@ -130,6 +137,8 @@ export interface StatTotals {
   open_rate: number;
   click_rate: number;
   reply_rate: number;
+  positive_replied?: number;
+  positive_reply_rate?: number;
   bounce_rate: number;
 }
 
@@ -231,6 +240,13 @@ export interface Lead extends LeadIn {
 export interface LeadImportResult {
   added: number;
   skipped: number;
+  skipped_duplicates?: number;
+  skipped_cross_campaign?: number;
+  skipped_suppressed?: number;
+  skipped_invalid?: number;
+  verified?: number;
+  risky?: number;
+  verification_unavailable?: boolean;
 }
 
 export interface SeriesPoint {
