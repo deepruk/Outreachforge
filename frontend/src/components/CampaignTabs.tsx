@@ -122,23 +122,30 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
     qc.invalidateQueries({ queryKey: ["campaigns"] });
   };
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
+  const [verifyOnImport, setVerifyOnImport] = useState(false);
   const imp = useMutation({
     mutationFn: async (list: LeadIn[]) => {
       const batchSize = 1000;
       let added = 0;
       let skipped = 0;
+      let suppressed = 0;
+      let crossCampaign = 0;
+      let invalid = 0;
       setImportProgress({ done: 0, total: list.length });
       for (let offset = 0; offset < list.length; offset += batchSize) {
         const batch = list.slice(offset, offset + batchSize);
-        const result = await apiPost<LeadImportResult>(`/campaigns/${campaign.id}/leads`, { leads: batch });
+        const result = await apiPost<LeadImportResult>(`/campaigns/${campaign.id}/leads`, { leads: batch, verify_emails: verifyOnImport });
         added += result.added;
         skipped += result.skipped;
+        suppressed += result.skipped_suppressed ?? 0;
+        crossCampaign += result.skipped_cross_campaign ?? 0;
+        invalid += result.skipped_invalid ?? 0;
         setImportProgress({ done: Math.min(offset + batch.length, list.length), total: list.length });
       }
-      return { added, skipped };
+      return { added, skipped, suppressed, crossCampaign, invalid };
     },
     onSuccess: (r) => {
-      toast.success(`${r.added} leads added${r.skipped ? `, ${r.skipped} duplicates skipped` : ""}`);
+      toast.success(`${r.added} leads added${r.skipped ? `, ${r.skipped} skipped (${r.crossCampaign} in other campaigns, ${r.suppressed} suppressed, ${r.invalid} invalid)` : ""}`);
       setPreview(null);
       setManual(false);
       setOne({ email: "", first_name: "", last_name: "", company: "", title: "", timezone: "", custom: {} });
@@ -201,6 +208,10 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
           <p className="text-sm text-muted-foreground">Drag a file here. Columns: <span className="font-mono text-xs text-foreground/75">email, first_name, last_name, company, title</span> — any extra column becomes a <span className="font-mono text-xs text-cyan">{"{{variable}}"}</span></p>
         </div>
         <input ref={fileRef} type="file" accept=".csv,text/csv,.txt" className="hidden" onChange={onFile} data-testid="csv-file-input" />
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          <input type="checkbox" checked={verifyOnImport} onChange={(e) => setVerifyOnImport(e.target.checked)} data-testid="verify-on-import" />
+          Verify emails on import (needs NeverBounce/ZeroBounce key)
+        </label>
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => setManual(true)} data-testid="add-lead-manual-button"><UserPlus className="size-4" />Add one</Button>
           <Button onClick={() => fileRef.current?.click()} data-testid="csv-upload-button"><Upload className="size-4" />Upload CSV</Button>
@@ -1113,8 +1124,8 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
                   <Input value={cur.subject_b} onChange={(e) => patch({ subject_b: e.target.value })} placeholder="Alternative subject line" data-testid="step-subject-b-input" />
                   <p className="text-xs text-muted-foreground">
                     {cur.ab_winner
-                      ? <span className="text-emerald-300" data-testid="step-ab-winner">Subject {cur.ab_winner.toUpperCase()} won on open rate — now sent to everyone. Edit a subject to restart the test.</span>
-                      : "Leads are split 50/50. After each version reaches 20 sends, the one with the higher open rate is sent to everyone else."}
+                      ? <span className="text-emerald-300" data-testid="step-ab-winner">Subject {cur.ab_winner.toUpperCase()} won on reply rate — now sent to everyone. Edit a subject to restart the test.</span>
+                      : "Leads are split 50/50. After each version reaches 100 sends and enough replies arrive, the one with the higher reply rate is sent to everyone else."}
                   </p>
                 </div>
               )}
