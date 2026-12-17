@@ -3,8 +3,10 @@ from datetime import datetime, timedelta, timezone
 from lib.engine import classify_reply, reply_suppression_operation
 
 
-def test_out_of_office_reply_is_classified_but_still_suppressed():
+def test_out_of_office_reply_is_classified_for_pause_and_resume():
     assert classify_reply("Automatic reply", "I am out of office until Monday") == "out_of_office"
+    # OOO no longer uses the suppression operation (record_reply pauses and
+    # resumes instead); the operation below is for genuine replies only.
     query, update = reply_suppression_operation("user-1", "Person@Example.com", datetime.now(timezone.utc))
     assert query == {
         "user_id": "user-1",

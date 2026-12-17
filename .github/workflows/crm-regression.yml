@@ -47,5 +47,5 @@ jobs:
           tests/test_engine_fairness.py tests/test_send_error_classification.py
           tests/test_reply_suppression.py tests/test_bounce_detection.py
           tests/test_tracking.py tests/test_unsubscribe.py
-          tests/test_activity_queue.py -q
+          tests/test_activity_queue.py tests/test_phase2_deliverability.py tests/test_phase2_import.py tests/test_phase2_engine.py tests/test_phase2_stats.py tests/test_phase2_imap.py -q
         working-directory: backend

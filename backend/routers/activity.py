@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query
 
 from lib.auth import current_user
 from lib.db import db
+from lib.ramp import effective_daily_limit
 from lib.util import now, start_of_today
 from models.schemas import ActivityItem, ActivityOut, InboxSchedule, UpcomingSend
 
@@ -119,7 +120,7 @@ async def activity(campaign_id: Optional[str] = None, limit: int = Query(50, ge=
         inboxes.append(InboxSchedule(
             id=s["id"], email=s["email"], status=s["status"],
             sent_today=int(stat.get("sent_today") or 0),
-            effective_limit=int(s.get("daily_limit") or 0),
+            effective_limit=effective_daily_limit(s),
             last_sent_at=stat.get("last_sent_at"),
             next_available_at=nxt if nxt and nxt > current_time else None,
         ))

@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from lib import mailer
 from lib.slack import send_hot_reply_notification
 from lib.db import db
+from lib.ramp import effective_daily_limit
 from lib.util import new_id, now, start_of_today
 from routers.crm import sync_inbound_reply_to_crm, sync_outreach_lead_to_crm
 
@@ -213,6 +214,97 @@ def reply_suppression_operation(user_id: str, email: str, at):
     )
 
 
+_MONTHS = {m: i + 1 for i, m in enumerate(
+    ("january", "february", "march", "april", "may", "june", "july",
+     "august", "september", "october", "november", "december"))}
+_WEEKDAYS = {d: i for i, d in enumerate(
+    ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"))}
+
+
+def parse_ooo_resume(body: str, at):
+    """Best-effort return date from an OOO reply; default +7 days, capped 60."""
+    from datetime import datetime, timezone
+    text = (body or "").lower()
+    resume = None
+    m = re.search(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b", text)
+    if m:
+        try:
+            resume = datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), tzinfo=timezone.utc)
+        except ValueError:
+            resume = None
+    if resume is None:
+        m = re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(" + "|".join(_MONTHS) + r")\b", text)
+        if m:
+            year = at.year + (1 if _MONTHS[m.group(2)] < at.month else 0)
+            try:
+                resume = datetime(year, _MONTHS[m.group(2)], int(m.group(1)), tzinfo=timezone.utc)
+            except ValueError:
+                resume = None
+    if resume is None:
+        m = re.search(r"\b(" + "|".join(_MONTHS) + r")\s+(\d{1,2})(?:st|nd|rd|th)?\b", text)
+        if m:
+            year = at.year + (1 if _MONTHS[m.group(1)] < at.month else 0)
+            try:
+                resume = datetime(year, _MONTHS[m.group(1)], int(m.group(2)), tzinfo=timezone.utc)
+            except ValueError:
+                resume = None
+    if resume is None:
+        m = re.search(r"\b(?:until|back on|return(?:ing)? on)\s+(" + "|".join(_WEEKDAYS) + r")\b", text)
+        if m:
+            delta = (_WEEKDAYS[m.group(1)] - at.weekday()) % 7 or 7
+            resume = at + timedelta(days=delta)
+    if resume is None:
+        resume = at + timedelta(days=7)
+    # Resume the day after they return, never in the past, never absurdly far.
+    resume = resume + timedelta(days=1)
+    return max(at + timedelta(days=1), min(resume, at + timedelta(days=60)))
+
+
+def classify_dsn(body: str, subject: str = "") -> str:
+    """Classify a delivery-status notice: hard | soft | sender_block | unknown."""
+    text = f"{subject}\n{body or ''}"
+    status_lines = " ".join(re.findall(r"(?im)^\s*(?:Status|Diagnostic-Code|X-.*?(?:Code|Status))\s*:.*$", text))
+    category = classify_send_error(status_lines or text)
+    if category == "recipient":
+        return "hard"
+    if category in ("sender_block", "auth"):
+        return "sender_block"
+    # classify_send_error defaults unknown -> transient; distinguish a real
+    # soft signal (4.x code / mailbox full / greylist) from no signal at all.
+    if re.search(r"\b4\.\d{1,3}\.\d{1,3}\b|\b4\d\d\b|mailbox full|over quota|greylist|graylist|temporar|try again|deferred", text, re.I):
+        return "soft"
+    if re.search(r"\b5\.\d{1,3}\.\d{1,3}\b|\b5\d\d\b", text):
+        return "soft"  # ambiguous 5xx: retry-limited, never instant-suppress
+    return "unknown"
+
+
+async def check_bounce_guardrail(user_id: str, campaign_id: str) -> bool:
+    """Auto-pause a campaign whose hard-bounce rate spikes. Returns True if paused."""
+    sent = await db.messages.count_documents({"campaign_id": campaign_id})
+    if sent < BOUNCE_GUARDRAIL_MIN_SENT:
+        return False
+    bounced = await db.messages.count_documents({"campaign_id": campaign_id, "bounced": True})
+    rate = bounced / sent if sent else 0
+    if rate <= BOUNCE_GUARDRAIL_RATE:
+        return False
+    result = await db.campaigns.update_one(
+        {"id": campaign_id, "user_id": user_id, "status": "active"},
+        {"$set": {"status": "paused", "guardrail_paused_at": now(),
+                  "guardrail_reason": f"Auto-paused: bounce rate {rate:.1%} ({bounced}/{sent}) exceeds {BOUNCE_GUARDRAIL_RATE:.0%}"}})
+    if getattr(result, "modified_count", 0):
+        log.warning("bounce guardrail paused campaign=%s rate=%.3f sent=%s bounced=%s",
+                    campaign_id, rate, sent, bounced)
+        notifications = getattr(db, "notifications", None)
+        if notifications is not None:
+            await notifications.insert_one({
+                "id": new_id(), "user_id": user_id, "thread_id": "", "label": "bounce_guardrail",
+                "contact_name": "", "company": "", "campaign_name": "",
+                "snippet": f"Campaign auto-paused: bounce rate {rate:.1%} ({bounced}/{sent}).",
+                "created_at": now(), "read": False})
+        return True
+    return False
+
+
 async def notify_hot_reply(user_id: str, thread_id: str, label: str, contact_name: str, company: str,
                            snippet: str, campaign_id: str) -> None:
     camp = await db.campaigns.find_one({"id": campaign_id}, {"_id": 0, "name": 1}) or {}
@@ -232,7 +324,12 @@ BOUNCE_NARRATIVE_RE = re.compile(
     r"failed to deliver to|undeliverable to|recipient address(?:\s+\S+){0,3}?)"
     r"\s*[<\"']?([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})",
 )
-AB_MIN_SENDS = int(os.environ.get("AB_MIN_SENDS", "20"))  # per variant before a winner is picked
+AB_MIN_SENDS = int(os.environ.get("AB_MIN_SENDS", "100"))  # per variant before a winner is picked
+AB_MIN_REPLIES = int(os.environ.get("AB_MIN_REPLIES", "5"))  # total replies before locking a winner
+BOUNCE_GUARDRAIL_RATE = float(os.environ.get("BOUNCE_GUARDRAIL_RATE", "0.05"))
+BOUNCE_GUARDRAIL_MIN_SENT = int(os.environ.get("BOUNCE_GUARDRAIL_MIN_SENT", "100"))
+SOFT_BOUNCE_LIMIT = 3
+SEND_CLAIM_TTL_MINUTES = 15
 UNSUB_FOOTER = "\n\n--\nNot interested? Unsubscribe here: {url}"
 
 
@@ -243,8 +340,15 @@ def base_url() -> str:
     URL as a production fallback so the tracking pixel is reachable even when
     PUBLIC_BASE_URL / APP_URL have not been configured in Render.
     """
-    configured = os.environ.get("PUBLIC_BASE_URL") or os.environ.get("APP_URL")
-    return (configured or "https://outreachforge.onrender.com").rstrip("/")
+    configured = (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("APP_URL") or "").strip()
+    if configured.startswith(("https://", "http://")):
+        # Origin only: tracking paths are appended as /api/... and the
+        # frontend static site rewrites /api/* to the backend (render.yaml),
+        # so PUBLIC_BASE_URL=https://app.rohenceflow.com works end to end.
+        from urllib.parse import urlparse
+        parsed = urlparse(configured)
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return "https://outreachforge.onrender.com"
 
 
 async def sent_today(sender_id: str) -> int:
@@ -260,7 +364,7 @@ async def deliver(sender: dict, to: str, subject: str, html: str, text: str, in_
 
 
 async def pick_variant(c: dict, idx: int, step: dict) -> str:
-    """A/B subject: split evenly until both variants reach AB_MIN_SENDS, then lock in the higher open rate."""
+    """A/B subject: split evenly, then lock in the higher reply rate (opens are machine-inflated)."""
     if not (step.get("subject_b") or "").strip():
         return "a"
     winner, sent = await decide_winner(c, idx, step)
@@ -270,15 +374,20 @@ async def pick_variant(c: dict, idx: int, step: dict) -> str:
 
 
 async def decide_winner(c: dict, idx: int, step: dict) -> tuple[str | None, dict]:
-    """Lock in the higher-open-rate subject once both variants have AB_MIN_SENDS sends."""
+    """Lock in the higher-reply-rate subject once sample guards are met."""
     if step.get("ab_winner") in ("a", "b"):
         return step["ab_winner"], {"a": 0, "b": 0}
     base = {"campaign_id": c["id"], "step_index": idx}
     sent = {v: await db.messages.count_documents({**base, "variant": v}) for v in ("a", "b")}
     if min(sent.values()) < AB_MIN_SENDS:
         return None, sent
-    opened = {v: await db.messages.count_documents({**base, "variant": v, "opened_at": {"$ne": None}}) for v in ("a", "b")}
-    winner = "b" if opened["b"] / sent["b"] > opened["a"] / sent["a"] else "a"
+    replied = {v: await db.messages.count_documents({**base, "variant": v, "replied_at": {"$ne": None}}) for v in ("a", "b")}
+    if sum(replied.values()) < AB_MIN_REPLIES:
+        return None, sent
+    rate_a, rate_b = replied["a"] / sent["a"], replied["b"] / sent["b"]
+    if rate_a == rate_b:
+        return None, sent
+    winner = "b" if rate_b > rate_a else "a"
     await db.campaigns.update_one({"id": c["id"]}, {"$set": {f"steps.{idx}.ab_winner": winner}})
     step["ab_winner"] = winner
     log.info("A/B winner for campaign %s step %s: %s", c["id"], idx + 1, winner)
@@ -467,7 +576,7 @@ async def prepare_campaign(c: dict, tick: TickState) -> CampaignRun | None:
         if canonical is None:
             canonical = sender
             tick.senders_by_id[sender["id"]] = canonical
-            tick.capacity[sender["id"]] = int(sender.get("daily_limit") or 0) - await sent_today(sender["id"])
+            tick.capacity[sender["id"]] = effective_daily_limit(sender) - await sent_today(sender["id"])
         senders.append(canonical)
     due_filter = {
         "campaign_id": c["id"],
@@ -623,6 +732,18 @@ async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: i
                 {"$set": {"status": "bounced", "next_send_at": None}},
             )
             continue
+        # Atomic claim: only one engine instance may send this lead/step.
+        # The conditional update fails if another instance claimed it first
+        # (claim expires after SEND_CLAIM_TTL_MINUTES so a crash can't wedge it).
+        claim_token = new_id()
+        claim = await db.leads.update_one(
+            {"id": lead["id"], "user_id": c["user_id"],
+             "status": {"$in": ["pending", "in_progress"]},
+             "$or": [{"claim_token": {"$exists": False}}, {"claim_token": None},
+                     {"claimed_at": {"$lte": now() - timedelta(minutes=SEND_CLAIM_TTL_MINUTES)}}]},
+            {"$set": {"claim_token": claim_token, "claimed_at": now()}})
+        if not getattr(claim, "modified_count", 0):
+            continue
         try:
             header_id = await deliver(sender, lead["email"], subject, html, body,
                                       first["message_id_header"] if first else None,
@@ -630,6 +751,8 @@ async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: i
                                       plain_only=plain_only)
         except Exception as e:  # noqa: BLE001
             err = str(e)[:300]
+            await db.leads.update_one({"id": lead["id"], "claim_token": claim_token},
+                                      {"$set": {"claim_token": None}})
             category = classify_send_error(e)
             log.warning("send failed %s -> %s: %s [%s]", sender["email"], lead["email"], err, category)
             if category == "recipient":
@@ -637,6 +760,7 @@ async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: i
                 # failure and must not count toward the circuit breaker.
                 tick.record_success()
                 await suppress_bounced_recipient(c["user_id"], lead["email"], lead.get("id"))
+                await check_bounce_guardrail(c["user_id"], c["id"])
                 await sync_outreach_lead_to_crm(c["user_id"], {**lead, "status": "bounced"})
             elif category == "auth":
                 await record_sender_send_failure(sender, category, err)
@@ -673,7 +797,7 @@ async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: i
         sender["next_available_at"] = now() + timedelta(seconds=random.uniform(lo * 60, hi * 60))
         await db.senders.update_one({"id": sender["id"]}, {"$set": {"next_available_at": sender["next_available_at"]}})
         nxt = idx + 1
-        upd: dict = {"current_step": nxt, "last_sent_at": now(), "last_subject": subject, "sender_id": sender["id"]}
+        upd: dict = {"current_step": nxt, "last_sent_at": now(), "last_subject": subject, "sender_id": sender["id"], "claim_token": None}
         if nxt >= len(steps):
             upd.update(status="completed", next_send_at=None)
         else:
@@ -771,9 +895,19 @@ async def record_reply(user_id: str, lead: dict, sender_id: str, subject: str, b
     # the address across every campaign owned by this user, not only the matched
     # lead record, so another active sequence cannot continue contacting them.
     lead_email = (lead.get("email") or from_email).strip().lower()
-    suppression_filter, suppression_update = reply_suppression_operation(user_id, lead_email, at)
-    await db.leads.update_many(suppression_filter, suppression_update)
-    await sync_outreach_lead_to_crm(user_id, {**lead, "status": "replied"}, reply_label=label, at=at)
+    is_ooo = label == "out_of_office"
+    if is_ooo:
+        # OOO is not a genuine reply: pause this lead's sequence and resume
+        # after their return date instead of ending it permanently.
+        resume_at = parse_ooo_resume(body, at)
+        await db.leads.update_one(
+            {"id": lead["id"], "user_id": user_id, "status": {"$in": ["pending", "in_progress"]}},
+            {"$set": {"status": "in_progress", "next_send_at": resume_at, "ooo_until": resume_at}})
+        await sync_outreach_lead_to_crm(user_id, {**lead, "status": "in_progress"}, reply_label=label, at=at)
+    else:
+        suppression_filter, suppression_update = reply_suppression_operation(user_id, lead_email, at)
+        await db.leads.update_many(suppression_filter, suppression_update)
+        await sync_outreach_lead_to_crm(user_id, {**lead, "status": "replied"}, reply_label=label, at=at)
     thread = await db.threads.find_one({"user_id": user_id, "lead_id": lead["id"]}, {"_id": 0})
     if thread:
         upd = {"snippet": snippet, "last_at": at, "unread": True}
@@ -810,7 +944,7 @@ async def record_reply(user_id: str, lead: dict, sender_id: str, subject: str, b
     # and unclassified replies. Attribute it to the latest sent message only,
     # so per-step reply counts sum to unique replies instead of double-counting
     # every prior step. Suppression above is unchanged (always stop).
-    if await mark_latest_message_replied(user_id, lead["id"], at):
+    if not is_ooo and await mark_latest_message_replied(user_id, lead["id"], at):
         await db.campaigns.update_one({"id": lead["campaign_id"]}, {"$inc": {"replies": 1}})
     return True
 
@@ -831,7 +965,23 @@ async def mark_latest_message_replied(user_id: str, lead_id: str, at) -> bool:
 
 
 async def _sync_sender_unlocked(sender: dict) -> int:
-    msgs, max_uid = await asyncio.to_thread(mailer.fetch_new, sender, int(sender.get("last_uid") or 0))
+    total = 0
+    cursor = int(sender.get("last_uid") or 0)
+    for _ in range(50):  # bounded batches per cycle; cursor persists each batch
+        msgs, max_uid = await asyncio.to_thread(mailer.fetch_new, sender, cursor)
+        total += await _process_inbound(sender, msgs)
+        if max_uid != cursor:
+            cursor = max_uid
+            fields = {"last_uid": cursor, "last_synced_at": now()}
+            if sender.get("auth_type") == "google_oauth":
+                fields["gmail_history_id"] = str(cursor)
+            await db.senders.update_one({"id": sender["id"]}, {"$set": fields})
+        if len(msgs) < 200:
+            break
+    return total
+
+
+async def _process_inbound(sender: dict, msgs: list) -> int:
     uid = sender["user_id"]
     count = 0
     for m in msgs:
@@ -875,14 +1025,33 @@ async def _sync_sender_unlocked(sender: dict) -> int:
                     "matched_recipients": sorted({addr for _, addr in matched}),
                     "candidate_addresses": sorted(set(EMAIL_RE.findall(bounce_body))),
                     "matched_campaign_ids": sorted({lead["campaign_id"] for lead, _ in matched}),
+                    "classification": classify_dsn(bounce_body, m.get("subject") or ""),
                     "status": "matched" if matched else "needs_review",
                 }},
             )
+            classification = classify_dsn(bounce_body, m.get("subject") or "")
             for lead, addr in matched:
-                # A confirmed recipient bounce suppresses this address across every
-                # campaign in the workspace, not only the lead that matched this DSN.
-                await suppress_bounced_recipient(uid, addr, lead.get("id"))
-                await sync_outreach_lead_to_crm(uid, {**lead, "status": "bounced"})
+                if classification == "hard":
+                    # Confirmed recipient bounce: suppress workspace-wide.
+                    await suppress_bounced_recipient(uid, addr, lead.get("id"))
+                    await check_bounce_guardrail(uid, lead["campaign_id"])
+                    await sync_outreach_lead_to_crm(uid, {**lead, "status": "bounced"})
+                elif classification == "sender_block":
+                    # We were blocked, the lead is fine: back off, never suppress.
+                    await db.leads.update_one(
+                        {"id": lead["id"], "user_id": uid, "status": {"$in": ["pending", "in_progress"]}},
+                        {"$set": {"next_send_at": now() + timedelta(days=1)}})
+                else:
+                    # Soft/unknown: retry-limited. Suppress only after repeated soft bounces.
+                    soft_count = int(lead.get("soft_bounce_count") or 0) + 1
+                    if soft_count >= SOFT_BOUNCE_LIMIT:
+                        await suppress_bounced_recipient(uid, addr, lead.get("id"))
+                        await sync_outreach_lead_to_crm(uid, {**lead, "status": "bounced"})
+                    else:
+                        await db.leads.update_one(
+                            {"id": lead["id"], "user_id": uid, "status": {"$in": ["pending", "in_progress"]}},
+                            {"$set": {"soft_bounce_count": soft_count,
+                                      "next_send_at": now() + timedelta(days=3)}})
             continue
         lead = None
         refs = [r for r in (m["in_reply_to"] + " " + m["references"]).split() if r]
@@ -948,10 +1117,6 @@ async def _sync_sender_unlocked(sender: dict) -> int:
         reply_subject = normalized_subject if normalized_subject.lower().startswith("re:") else f"Re: {normalized_subject or lead.get('last_subject') or 'your message'}"
         if await record_reply(uid, lead, sender["id"], reply_subject, body, m["message_id"], m["from_email"], sender["email"]):
             count += 1
-    fields = {"last_uid": max_uid, "last_synced_at": now()}
-    if sender.get("auth_type") == "google_oauth":
-        fields["gmail_history_id"] = str(max_uid)
-    await db.senders.update_one({"id": sender["id"]}, {"$set": fields})
     return count
 
 
@@ -986,11 +1151,20 @@ async def _sync_sender_safely(sender: dict, user_id: str | None = None) -> tuple
                 {"$set": {"status": "error", "last_error": safe_message}},
             )
             return 0, safe_message
+        # Never leak raw provider/IMAP errors into the UI; log detail server-side.
+        log.warning("inbox sync failed sender=%s: %s", sender.get("email"), message)
+        lowered = message.lower()
+        if "timed out" in lowered or "timeout" in lowered:
+            safe = "Inbox sync timed out; will retry automatically."
+        elif any(w in lowered for w in ("login", "auth", "credential", "password")):
+            safe = "Inbox sign-in failed; reconnect this account."
+        else:
+            safe = "Inbox sync failed; will retry automatically."
         await db.senders.update_one(
             {"id": sender["id"], "user_id": owner_id},
-            {"$set": {"last_error": message}},
+            {"$set": {"last_error": safe}},
         )
-        return 0, message
+        return 0, safe
 
 
 async def _sync_sender_batch(senders: list[dict], user_id: str | None = None,
@@ -1022,11 +1196,16 @@ async def sync_user(user_id: str) -> tuple[int, list[str]]:
 async def sync_tick() -> None:
     senders = await db.senders.find(
         {"$or": [{"imap_host": {"$ne": ""}}, {"auth_type": "google_oauth"}],
-         "status": "active"}, {"_id": 0}
+         "status": "active", "user_id": {"$exists": True, "$ne": ""}}, {"_id": 0}
     ).to_list(500)
     total, errors = await _sync_sender_batch(senders, concurrency=8)
-    log.info("inbox sync cycle complete: inboxes=%s replies=%s errors=%s",
-             len(senders), total, len(errors))
+    # Per-user breakdown: the UI counts one workspace's inboxes, this tick
+    # counts every workspace's — the source of the old 42-vs-48 confusion.
+    by_user: dict[str, int] = {}
+    for sender in senders:
+        by_user[sender.get("user_id", "?")] = by_user.get(sender.get("user_id", "?"), 0) + 1
+    log.info("inbox sync cycle complete: inboxes=%s users=%s replies=%s errors=%s",
+             len(senders), len(by_user), total, len(errors))
     for error in errors:
         log.warning("inbox sync: %s", error)
 
