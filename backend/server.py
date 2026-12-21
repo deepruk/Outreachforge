@@ -50,3 +50,9 @@ app.add_middleware(
 
 # Include the router in the main app — keep last
 app.include_router(api_router)
+
+# Short unsubscribe links live at the origin root (/u/<token>), outside
+# /api, so plain-text footers stay human-short. Same handlers as
+# /api/u/<id>, which keeps working for already-sent emails.
+app.add_api_route("/u/{mid}", analytics.unsubscribe_get, methods=["GET"])
+app.add_api_route("/u/{mid}", analytics.unsubscribe_post, methods=["POST"])

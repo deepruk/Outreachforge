@@ -155,7 +155,11 @@ async def unsubscribe_get(mid: str):
     unsubscribe prospects who never clicked. The actual unsubscribe happens
     on POST (the button below, or RFC 8058 one-click from mail clients).
     """
-    message = await db.messages.find_one({"id": mid}, {"_id": 0, "id": 1})
+    # Short token (new /u/<token> links) or message id (old /api/u/<id>
+    # links). Unknown values get the identical 404 page, so probing
+    # tokens leaks nothing about which ones exist.
+    message = await db.messages.find_one(
+        {"$or": [{"id": mid}, {"unsub_token": mid}]}, {"_id": 0, "id": 1})
     if not message:
         return HTMLResponse(UNSUB_PAGE.format(title="Link expired", body="This unsubscribe link is no longer valid."), status_code=404)
     return HTMLResponse(UNSUB_CONFIRM_PAGE.format(mid=mid))
