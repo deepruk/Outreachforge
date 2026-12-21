@@ -1,5 +1,22 @@
+import secrets
+import string
 import uuid
 from datetime import datetime, timedelta, timezone
+
+_UNSUB_TOKEN_ALPHABET = string.ascii_letters + string.digits  # base62
+UNSUB_TOKEN_LENGTH = 10
+
+
+def new_unsub_token() -> str:
+    """Short unsubscribe token: 10 base62 chars from a CSPRNG (~59 bits).
+
+    Stored on the message row and looked up server-side, so it is not
+    derivable from the message/lead id and cannot be enumerated in
+    practice (62**10 possibilities; a wrong guess gets the same 404
+    'link expired' page as a dead link, leaking nothing). Short enough
+    to look human in a plain-text footer: /u/x7k2p9Qm4a
+    """
+    return "".join(secrets.choice(_UNSUB_TOKEN_ALPHABET) for _ in range(UNSUB_TOKEN_LENGTH))
 
 
 def new_id() -> str:

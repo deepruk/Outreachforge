@@ -13,7 +13,7 @@ from lib import mailer
 from lib.slack import send_hot_reply_notification
 from lib.db import db
 from lib.ramp import effective_daily_limit
-from lib.util import new_id, now, start_of_today
+from lib.util import new_id, new_unsub_token, now, start_of_today
 from routers.crm import sync_inbound_reply_to_crm, sync_outreach_lead_to_crm
 
 log = logging.getLogger("engine")
@@ -330,7 +330,9 @@ BOUNCE_GUARDRAIL_RATE = float(os.environ.get("BOUNCE_GUARDRAIL_RATE", "0.05"))
 BOUNCE_GUARDRAIL_MIN_SENT = int(os.environ.get("BOUNCE_GUARDRAIL_MIN_SENT", "100"))
 SOFT_BOUNCE_LIMIT = 3
 SEND_CLAIM_TTL_MINUTES = 15
-UNSUB_FOOTER = "\n\n--\nNot interested? Unsubscribe here: {url}"
+# Human, short footer for plain-text mail. The token identifies the
+# message server-side; old long /api/u/<message-id> links keep working.
+UNSUB_FOOTER = "\n\nDon't want these emails? Unsubscribe: {url}"
 
 
 def base_url() -> str:
@@ -394,11 +396,17 @@ async def decide_winner(c: dict, idx: int, step: dict) -> tuple[str | None, dict
     return winner, sent
 
 
-async def unsubscribe_message(mid: str) -> bool:
-    m = await db.messages.find_one({"id": mid}, {"_id": 0})
+async def unsubscribe_message(identifier: str) -> bool:
+    """Unsubscribe by short token (new links) or message id (old long links).
+
+    Suppression is workspace-wide and immediate: an unsubscribes row plus
+    every lead with that email under the same user is marked unsubscribed.
+    """
+    m = await db.messages.find_one(
+        {"$or": [{"id": identifier}, {"unsub_token": identifier}]}, {"_id": 0})
     if not m:
         return False
-    await db.messages.update_one({"id": mid}, {"$set": {"unsubscribed": True}})
+    await db.messages.update_one({"id": m["id"]}, {"$set": {"unsubscribed": True}})
     await db.unsubscribes.update_one(
         {"user_id": m["user_id"], "email": m["to_email"].lower()},
         {"$setOnInsert": {"id": new_id(), "at": now(), "campaign_id": m["campaign_id"]}}, upsert=True)
@@ -682,7 +690,8 @@ async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: i
         first = await db.messages.find_one({"lead_id": lead["id"], "step_index": 0}, {"_id": 0})
         variant = await pick_variant(c, idx, step)
         mid = new_id()
-        unsub_url = f"{base_url()}/api/u/{mid}"
+        unsub_token = new_unsub_token()
+        unsub_url = f"{base_url()}/u/{unsub_token}"
         raw_subject = (step.get("subject_b") if variant == "b" and (step.get("subject_b") or "").strip()
                        else step.get("subject"))
         subject = mailer.spin(mailer.render_vars(raw_subject or "", lead))
@@ -785,7 +794,8 @@ async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: i
         await db.messages.insert_one({
             "id": mid, "user_id": c["user_id"], "campaign_id": c["id"], "lead_id": lead["id"],
             "sender_id": sender["id"], "step_index": idx, "variant": variant, "to_email": lead["email"], "subject": subject,
-            "body": body, "message_id_header": header_id, "sent_at": now(), "opened_at": None,
+            "body": body, "message_id_header": header_id, "unsub_token": unsub_token,
+            "sent_at": now(), "opened_at": None,
             "open_count": 0, "last_opened_at": None, "clicked_at": None, "click_count": 0,
             "last_clicked_at": None, "replied_at": None, "bounced": False,
         })

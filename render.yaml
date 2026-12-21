@@ -14,6 +14,10 @@ services:
       - type: rewrite
         source: /api/*
         destination: https://outreachforge.onrender.com/api/*
+      # Short unsubscribe links: app.rohenceflow.com/u/<token>
+      - type: rewrite
+        source: /u/*
+        destination: https://outreachforge.onrender.com/api/u/*
       # React client-side routes must fall back to the app shell.
       - type: rewrite
         source: /*

@@ -76,10 +76,14 @@ def build_html(body: str, msg_id: str, base_url: str, track_opens: bool, track_c
     links are never rewritten, whatever a stored campaign setting says.
     """
     normalized = (body or "").replace("\r\n", "\n").replace("\r", "\n")
-    # Convert the standard unsubscribe footer to a compact HTML button.
-    # Accept both absolute URLs and legacy relative /api/u/... paths.
+    # Convert the unsubscribe footer to a single hyperlinked word:
+    # HTML mail shows only "Unsubscribe", never the raw URL. Accept the
+    # new short footer, the old long footer, absolute URLs, and legacy
+    # relative /api/u/... paths.
     unsubscribe_match = re.search(
-        r"(?im)(?:\n\s*){1,3}--\s*\n\s*Not interested\?\s*Unsubscribe here:\s*(https?://\S+|/api/u/\S+)\s*$",
+        r"(?im)(?:\n\s*){1,3}(?:--\s*\n\s*Not interested\?\s*Unsubscribe here:"
+        r"|Don'?t want these emails\?\s*Unsubscribe:)\s*"
+        r"(https?://\S+|/(?:api/)?u/\S+)\s*$",
         normalized,
     )
     unsubscribe_button = ""
