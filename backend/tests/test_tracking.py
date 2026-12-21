@@ -61,9 +61,12 @@ async def test_open_tracking_ignores_identified_security_scanner(monkeypatch):
 
 
 def test_html_tracking_pixel_and_safe_click_links():
+    # Open pixel is the only tracking; links are never rewritten,
+    # even when a legacy track_clicks=True is passed/stored.
     html = mailer.build_html("Hi <Sam>\nVisit https://example.com/path", "m1", "https://outreachforge.onrender.com", True, True)
     assert 'src="https://outreachforge.onrender.com/api/t/o/m1.gif"' in html
-    assert "/api/t/c/m1?u=https%3A%2F%2Fexample.com%2Fpath" in html
+    assert "/api/t/c/" not in html
+    assert 'href="https://example.com/path"' in html
     assert "Hi &lt;Sam&gt;" in html
 
 
@@ -184,3 +187,68 @@ def test_new_campaign_defaults_are_plain_and_untracked():
     assert '"track_clicks": False' in src
     assert '"plain_text_only": True' in src
     assert '"include_unsubscribe": True' in src
+
+
+# --- Plain text always; open pixel is the only tracking ---
+
+def test_plain_default_no_pixel_no_rewritten_links():
+    # build_message defaults to plain: single part, raw URL, no pixel/redirect.
+    html = mailer.build_html("Hi Sam\nVisit https://example.com/path", "m1",
+                             "https://app.rohenceflow.com", False, True)
+    assert "/api/t/o/" not in html and "/api/t/c/" not in html
+    msg = mailer.build_message(
+        SENDER, "lead@example.com", "Quick question", html,
+        "Hi Sam\nVisit https://example.com/path",
+    )
+    parsed = _parsed(msg)
+    assert not parsed.is_multipart()
+    assert parsed.get_content_type() == "text/plain"
+    assert "https://example.com/path" in parsed.get_content()
+    raw = msg.as_bytes().decode("ascii", "ignore")
+    assert "/api/t/c/" not in raw and "/api/t/o/" not in raw
+
+
+def test_open_tracking_on_has_pixel_but_links_not_rewritten():
+    html = mailer.build_html("Hi Sam\nVisit https://example.com/path", "m1",
+                             "https://app.rohenceflow.com", True, True)
+    assert 'src="https://app.rohenceflow.com/api/t/o/m1.gif"' in html
+    assert "/api/t/c/" not in html
+    assert 'href="https://example.com/path"' in html
+    # Pixel requires an HTML part: multipart text + HTML.
+    msg = mailer.build_message(
+        SENDER, "lead@example.com", "Quick question", html,
+        "Hi Sam\nVisit https://example.com/path", plain_only=False,
+    )
+    parsed = _parsed(msg)
+    assert [p.get_content_type() for p in parsed.iter_parts()] == ["text/plain", "text/html"]
+
+
+def test_stored_track_clicks_true_still_no_rewrite_in_engine():
+    from lib import engine
+
+    src = _inspect.getsource(engine)
+    assert "track_clicks = False" in src
+    assert 'c.get("track_clicks"' not in src
+    assert 'step.get("track_clicks")' not in src
+    # Plain unless opens explicitly on, whatever legacy plain_text_only says.
+    assert "plain_only = not track_opens" in src
+
+
+def test_deliver_and_send_defaults_are_plain():
+    from lib import engine
+
+    assert _inspect.signature(engine.deliver).parameters["plain_only"].default is True
+    assert _inspect.signature(mailer.send_email).parameters["plain_only"].default is True
+    assert _inspect.signature(mailer.build_message).parameters["plain_only"].default is True
+
+
+def test_campaign_output_and_update_force_click_tracking_off():
+    from routers import campaigns
+
+    out_src = _inspect.getsource(campaigns._out)
+    assert '"track_clicks": False' in out_src
+    upd_src = _inspect.getsource(campaigns.update_campaign)
+    assert 'upd["track_clicks"] = False' in upd_src
+    # Test sends are always plain text with no tracking.
+    test_src = _inspect.getsource(campaigns.send_campaign_test_email)
+    assert "plain_only=True" in test_src

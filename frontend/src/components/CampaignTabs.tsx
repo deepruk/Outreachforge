@@ -1144,8 +1144,7 @@ export function SequenceTab({ campaign }: { campaign: Campaign }) {
               </div>
               <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-background p-3" data-testid="step-tracking-overrides">
                 {([
-                  ["track_opens", "Open tracking", "Pixel on this step"],
-                  ["track_clicks", "Click tracking", "Rewrite links on this step"],
+                  ["track_opens", "Open tracking", "Pixel on this step — the only tracking; adds an HTML part. Off = plain text."],
                 ] as const).map(([k, l, d]) => {
                   const val = cur[k]; // null = inherit, true/false = override
                   const choice: "inherit" | "on" | "off" = val === null ? "inherit" : val ? "on" : "off";
@@ -1522,8 +1521,7 @@ export function SettingsTab({ campaign }: { campaign: Campaign }) {
         <Panel title="Tracking & behaviour" testId="settings-tracking-panel">
           <div className="divide-y divide-border">
             {([
-              ["track_opens", "Track opens", "Adds an invisible 1px image to each email"],
-              ["track_clicks", "Track clicks", "Rewrites links through a redirect"],
+              ["track_opens", "Track opens", "Only tracking available: adds an invisible 1px image (needs an HTML part). Off = plain text, links never rewritten."],
               ["stop_on_reply", "Stop on reply", "Halt the sequence when a lead replies"],
               ["include_unsubscribe", "Unsubscribe link", "Append a one-click opt-out link + List-Unsubscribe header"],
             ] as const).map(([k, l, d]) => (
@@ -1539,7 +1537,7 @@ export function SettingsTab({ campaign }: { campaign: Campaign }) {
             <label className="flex cursor-pointer items-center justify-between gap-4 px-5 py-3.5">
               <div>
                 <p className="text-sm font-medium text-foreground">Plain-text only</p>
-                <p className="text-xs text-muted-foreground">Ship text/plain only — no HTML, no tracking pixel, raw URLs. Looks hand-typed to spam filters.</p>
+                <p className="text-xs text-muted-foreground">Emails always send as plain text with raw URLs. The only exception is Track opens above: a pixel needs an HTML part, so opens-on sends text + HTML with the pixel.</p>
               </div>
               <Switch checked={s.plain_text_only} onCheckedChange={(v) => setS({ ...s, plain_text_only: v })} data-testid="settings-plain_text_only-switch" />
             </label>

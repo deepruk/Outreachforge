@@ -14,7 +14,6 @@ from lib import google_gmail
 from email.header import decode_header, make_header
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, parseaddr
-from urllib.parse import quote
 
 TIMEOUT = 20
 URL_RE = re.compile(r"(https?://[^\s<>\"']+)")
@@ -67,7 +66,15 @@ def spin(text: str, rnd: "random.Random | None" = None) -> str:
 
 def build_html(body: str, msg_id: str, base_url: str, track_opens: bool, track_clicks: bool,
                preheader: str = "") -> str:
-    """Build HTML while preserving safe text escaping and stable per-message tracking IDs."""
+    """Build the HTML alternative — only used when open tracking is on.
+
+    Plain text is the default for every send. The open-tracking pixel is
+    the ONLY tracking RohenceFlow does, and a pixel technically requires
+    an HTML part, so tracking-on = multipart (text + HTML with pixel);
+    tracking-off = single-part plain text. Click tracking is removed:
+    `track_clicks` is accepted for call-site compatibility but ignored —
+    links are never rewritten, whatever a stored campaign setting says.
+    """
     normalized = (body or "").replace("\r\n", "\n").replace("\r", "\n")
     # Convert the standard unsubscribe footer to a compact HTML button.
     # Accept both absolute URLs and legacy relative /api/u/... paths.
@@ -91,10 +98,9 @@ def build_html(body: str, msg_id: str, base_url: str, track_opens: bool, track_c
     escaped = html.escape(normalized)
 
     def link(m: re.Match) -> str:
+        # No click tracking: href is always the original URL, never a redirect.
         url = html.unescape(m.group(1))
-        tracked = track_clicks and "/api/u/" not in url
-        href = f"{base_url}/api/t/c/{msg_id}?u={quote(url, safe='')}" if tracked else url
-        return f'<a href="{html.escape(href, quote=True)}">{html.escape(url)}</a>'
+        return f'<a href="{html.escape(url, quote=True)}">{html.escape(url)}</a>'
 
     escaped = URL_RE.sub(link, escaped)
     out = ""
@@ -160,7 +166,7 @@ def append_signature(body: str, signature: str) -> str:
 
 def build_message(sender: dict, to: str, subject: str, html_body: str, text_body: str,
                   in_reply_to: str | None = None, unsubscribe_url: str | None = None,
-                  plain_only: bool = False) -> EmailMessage:
+                  plain_only: bool = True) -> EmailMessage:
     """Build the exact MIME message that will be submitted.
 
     Plain-only sends are a single text/plain part (like a hand-typed Gmail
@@ -206,7 +212,7 @@ def _smtp(sender: dict) -> smtplib.SMTP:
 
 def send_email(sender: dict, to: str, subject: str, html_body: str, text_body: str,
                in_reply_to: str | None = None, unsubscribe_url: str | None = None,
-               plain_only: bool = False) -> str:
+               plain_only: bool = True) -> str:
     """Send one message; returns the Message-ID header used. If plain_only, no HTML part is attached."""
     msg = build_message(sender, to, subject, html_body, text_body,
                         in_reply_to=in_reply_to, unsubscribe_url=unsubscribe_url,
