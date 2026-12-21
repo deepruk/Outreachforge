@@ -64,11 +64,11 @@ async def create_campaign(body: CampaignCreate, user: dict = Depends(current_use
     c = {
         "id": new_id(), "user_id": user["id"], "name": body.name.strip(), "status": "draft",
         "steps": [{**s, "id": new_id()} for s in DEFAULT_STEPS],
-        "sender_ids": [s["id"] for s in senders], "daily_limit": 100, "track_opens": True,
-        "track_clicks": True, "stop_on_reply": True, "include_unsubscribe": True, "custom_fields": [],
+        "sender_ids": [s["id"] for s in senders], "daily_limit": 100, "track_opens": False,
+        "track_clicks": False, "stop_on_reply": True, "include_unsubscribe": True, "custom_fields": [],
         "send_days": [0, 1, 2, 3, 4], "timezone": "UTC", "use_lead_timezone": False,
         "gap_min_minutes": 10, "gap_max_minutes": 15, "random_start_minutes": 30, "send_start_hour": 0, "send_end_hour": 24,
-        "plain_text_only": False, "smart_subject": False, "extra_jitter_minutes": 0, "followup_priority": 50,
+        "plain_text_only": True, "smart_subject": False, "extra_jitter_minutes": 0, "followup_priority": 50,
         "created_at": now(), "launched_at": None,
     }
     await db.campaigns.insert_one(c)
@@ -173,8 +173,8 @@ async def send_campaign_test_email(cid: str, body: CampaignTestEmailIn, user: di
     signatures = [s.strip() for s in (sender.get("signatures") or []) if (s or "").strip()]
     if not signatures and (workspace.get("default_signature") or "").strip():
         signatures = [workspace["default_signature"].strip()]
-    if signatures and signatures[0] not in rendered_body:
-        rendered_body = rendered_body.rstrip() + "\n\n" + signatures[0] + "\n"
+    if signatures:
+        rendered_body = mailer.append_signature(rendered_body, signatures[0])
     if body.include_unsubscribe and "unsubscribe_link" not in body.body:
         rendered_body += "\n\n--\nTest email: the live campaign unsubscribe footer is omitted in test mode."
     if not rendered_body.strip():
