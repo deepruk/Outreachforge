@@ -356,7 +356,7 @@ async def sent_today(sender_id: str) -> int:
 
 
 async def deliver(sender: dict, to: str, subject: str, html: str, text: str, in_reply_to: str | None,
-                  unsubscribe_url: str | None = None, plain_only: bool = False) -> str:
+                  unsubscribe_url: str | None = None, plain_only: bool = True) -> str:
     """Real SMTP for real senders; demo senders simulate delivery."""
     if sender.get("status") == "demo":
         return f"<{new_id()}@{sender['email'].split('@')[-1]}>"
@@ -705,17 +705,17 @@ async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: i
         # Smart subject: don't accumulate "Re: Re:" prefixes on follow-ups.
         if c.get("smart_subject") and subject:
             subject = re.sub(r"^(?:\s*re\s*:\s*)+", "Re: ", subject, flags=re.I).strip() or subject
-        # Per-step tracking overrides (None = inherit campaign default).
+        # Plain text always. Open tracking is the only tracking allowed,
+        # and only when explicitly enabled (step override, else campaign).
+        # Click tracking is removed: stored track_clicks values (campaign
+        # or step) are ignored and links are never rewritten.
         s_opens = step.get("track_opens")
-        s_clicks = step.get("track_clicks")
         track_opens = c.get("track_opens", False) if s_opens is None else bool(s_opens)
-        track_clicks = c.get("track_clicks", False) if s_clicks is None else bool(s_clicks)
-        # Legacy rows missing the field default to plain; existing explicit settings are untouched.
-        plain_only = bool(c.get("plain_text_only", True))
-        if plain_only:
-            # Plain-text-only mode disables all tracking — no pixel, raw URLs.
-            track_opens = False
-            track_clicks = False
+        track_clicks = False
+        # A pixel needs an HTML part, so opens-on sends multipart
+        # (text + HTML with pixel); opens-off is single-part plain text,
+        # regardless of any legacy plain_text_only value.
+        plain_only = not track_opens
         preheader = mailer.spin(mailer.render_vars(step.get("preheader") or "", lead))
         html = mailer.build_html(body, mid, base_url(), track_opens, track_clicks, preheader=preheader)
         # Final suppression check immediately before the provider send call. This

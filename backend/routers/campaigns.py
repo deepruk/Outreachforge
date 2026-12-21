@@ -40,6 +40,9 @@ DEFAULT_STEPS = [
 def _out(c: dict, t: dict) -> CampaignOut:
     t = dict(t)
     progress = t.pop("_progress", 0)
+    # Click tracking is removed; never report a stored True back to the UI.
+    c = {**c, "track_clicks": False,
+         "steps": [{**s, "track_clicks": None} for s in c.get("steps") or []]}
     return CampaignOut(**{k: v for k, v in c.items() if k in CampaignOut.model_fields and k != "stats"},
                        stats=StatTotals(**t), progress=progress)
 
@@ -85,6 +88,9 @@ async def get_campaign(cid: str, user: dict = Depends(current_user)):
 async def update_campaign(cid: str, body: CampaignUpdate, user: dict = Depends(current_user)):
     cur = await _get(user, cid)
     upd = body.model_dump(exclude_none=True)
+    # Click tracking is removed — a stored/legacy True must not persist.
+    if "track_clicks" in upd:
+        upd["track_clicks"] = False
     if "steps" in upd:
         old = {s["id"]: s for s in cur.get("steps") or []}
         steps = []
@@ -95,7 +101,7 @@ async def update_campaign(cid: str, body: CampaignUpdate, user: dict = Depends(c
                     or prev.get("body", "") != s["body"] or prev.get("body_b", "") != s["body_b"]
                     or (not s["subject_b"].strip() and not s["body_b"].strip())):
                 s["ab_winner"] = None
-            steps.append({**s, "id": s["id"] if prev else new_id()})
+            steps.append({**s, "track_clicks": None, "id": s["id"] if prev else new_id()})
         upd["steps"] = steps
     lo = upd.get("gap_min_minutes", cur.get("gap_min_minutes", 10))
     hi = upd.get("gap_max_minutes", cur.get("gap_max_minutes", 15))
@@ -187,7 +193,7 @@ async def send_campaign_test_email(cid: str, body: CampaignTestEmailIn, user: di
     try:
         await asyncio.to_thread(
             mailer.send_email, sender, str(body.to_email), subject, html_body, rendered_body,
-            plain_only=body.plain_text_only,
+            plain_only=True,  # test sends: always plain text, no tracking
         )
     except Exception as exc:
         log_message = f"Campaign test email failed for sender {sender.get('email', '')}: {type(exc).__name__}"
