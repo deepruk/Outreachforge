@@ -332,6 +332,8 @@ SOFT_BOUNCE_LIMIT = 3
 SEND_CLAIM_TTL_MINUTES = 15
 # Human, short footer for plain-text mail. The token identifies the
 # message server-side; old long /api/u/<message-id> links keep working.
+# Generated path is /api/u/<token>: the app domain already rewrites
+# /api/* to the backend, while a root /u/* rewrite is not deployed.
 UNSUB_FOOTER = "\n\nDon't want these emails? Unsubscribe: {url}"
 
 
@@ -691,7 +693,7 @@ async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: i
         variant = await pick_variant(c, idx, step)
         mid = new_id()
         unsub_token = new_unsub_token()
-        unsub_url = f"{base_url()}/u/{unsub_token}"
+        unsub_url = f"{base_url()}/api/u/{unsub_token}"
         raw_subject = (step.get("subject_b") if variant == "b" and (step.get("subject_b") or "").strip()
                        else step.get("subject"))
         subject = mailer.spin(mailer.render_vars(raw_subject or "", lead))

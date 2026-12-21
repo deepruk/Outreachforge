@@ -14,7 +14,7 @@ def new_unsub_token() -> str:
     derivable from the message/lead id and cannot be enumerated in
     practice (62**10 possibilities; a wrong guess gets the same 404
     'link expired' page as a dead link, leaking nothing). Short enough
-    to look human in a plain-text footer: /u/x7k2p9Qm4a
+    to look human in a plain-text footer: /api/u/x7k2p9Qm4a
     """
     return "".join(secrets.choice(_UNSUB_TOKEN_ALPHABET) for _ in range(UNSUB_TOKEN_LENGTH))
 
