@@ -117,7 +117,10 @@ async def compose(body: ComposeEmailIn, user: dict = Depends(current_user)):
     tracking_id = new_id()
     html = mailer.build_html(body.body, tracking_id, base_url(), body.track_opens, False)
     try:
-        mid = await deliver(sender, recipient, subject, html, body.body, None)
+        # Manual sends are plain text by default, like Gmail app; HTML (with
+        # the open pixel) only when tracking was explicitly turned on.
+        mid = await deliver(sender, recipient, subject, html, body.body, None,
+                            plain_only=not body.track_opens)
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Could not send: {str(e)[:200]}")
     at = now()
@@ -152,7 +155,8 @@ async def reply(tid: str, body: ReplyIn, user: dict = Depends(current_user)):
     html = mailer.build_html(body.body, tracking_id, base_url(), body.track_opens, False)
     try:
         mid = await deliver(sender, t["contact_email"], subject, html, body.body,
-                            last_in[0].get("message_id") if last_in else None)
+                            last_in[0].get("message_id") if last_in else None,
+                            plain_only=not body.track_opens)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Could not send: {str(e)[:200]}")
     msg = {"id": tracking_id, "user_id": user["id"], "thread_id": tid, "direction": "out",

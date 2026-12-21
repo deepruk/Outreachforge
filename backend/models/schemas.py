@@ -165,7 +165,7 @@ class CampaignTestEmailIn(BaseModel):
     preheader: str = Field(default="", max_length=140)
     step_index: int = Field(default=0, ge=0, le=50)
     include_unsubscribe: bool = True
-    plain_text_only: bool = False
+    plain_text_only: bool = True
     custom_fields: list[str] = Field(default_factory=list, max_length=100)
     lead_id: str | None = Field(default=None, max_length=200)
 
@@ -208,7 +208,7 @@ class CampaignOut(BaseModel):
     gap_max_minutes: int = 15
     send_start_hour: int
     send_end_hour: int
-    plain_text_only: bool = False
+    plain_text_only: bool = True
     smart_subject: bool = False
     extra_jitter_minutes: int = 0
     followup_priority: int = 50

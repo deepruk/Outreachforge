@@ -699,8 +699,7 @@ async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: i
         if sigs:
             seed = int(hashlib.sha256(f"{sender['id']}:{lead['id']}".encode()).hexdigest(), 16)
             sig = sigs[seed % len(sigs)]
-            if sig.strip() and sig.strip() not in body:
-                body = body.rstrip() + "\n\n" + sig.strip() + "\n"
+            body = mailer.append_signature(body, sig)
         if c.get("include_unsubscribe", True) and "unsubscribe_link" not in raw_body:
             body += UNSUB_FOOTER.format(url=unsub_url)
         # Smart subject: don't accumulate "Re: Re:" prefixes on follow-ups.
@@ -709,9 +708,10 @@ async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: i
         # Per-step tracking overrides (None = inherit campaign default).
         s_opens = step.get("track_opens")
         s_clicks = step.get("track_clicks")
-        track_opens = c.get("track_opens", True) if s_opens is None else bool(s_opens)
-        track_clicks = c.get("track_clicks", True) if s_clicks is None else bool(s_clicks)
-        plain_only = bool(c.get("plain_text_only"))
+        track_opens = c.get("track_opens", False) if s_opens is None else bool(s_opens)
+        track_clicks = c.get("track_clicks", False) if s_clicks is None else bool(s_clicks)
+        # Legacy rows missing the field default to plain; existing explicit settings are untouched.
+        plain_only = bool(c.get("plain_text_only", True))
         if plain_only:
             # Plain-text-only mode disables all tracking — no pixel, raw URLs.
             track_opens = False

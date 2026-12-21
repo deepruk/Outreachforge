@@ -1,6 +1,8 @@
 """Blocking SMTP/IMAP helpers — always call through asyncio.to_thread."""
 import email
+import email.policy
 import os
+import uuid
 import random
 import html
 import imaplib
@@ -10,9 +12,8 @@ import ssl
 
 from lib import google_gmail
 from email.header import decode_header, make_header
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
-from email.utils import formataddr, make_msgid, parseaddr
+from email.message import EmailMessage
+from email.utils import formataddr, formatdate, parseaddr
 from urllib.parse import quote
 
 TIMEOUT = 20
@@ -98,17 +99,13 @@ def build_html(body: str, msg_id: str, base_url: str, track_opens: bool, track_c
     escaped = URL_RE.sub(link, escaped)
     out = ""
     if preheader.strip():
-        # Hidden preheader = inbox preview text. The nbsp padding keeps clients from
-        # pulling body text into the preview after the preheader ends.
+        # Hidden preheader = inbox preview text only. No nbsp/zwnj padding:
+        # that filler is a known bulk-mail fingerprint.
         pre = html.escape(preheader.strip())
         out += (
             '<span style="display:none!important;visibility:hidden;opacity:0;color:transparent;'
             'height:0;width:0;overflow:hidden;mso-hide:all;">'
             f'{pre}'
-            '</span>'
-            '<span style="display:none!important;visibility:hidden;opacity:0;color:transparent;'
-            'height:0;width:0;overflow:hidden;mso-hide:all;">'
-            + ('&nbsp;&zwnj;' * 60) +
             '</span>'
         )
     out += "<div style=\"font-family:Arial,sans-serif;font-size:14px;line-height:1.5\">" + escaped.replace("\n", "<br>") + "</div>"
@@ -117,6 +114,80 @@ def build_html(body: str, msg_id: str, base_url: str, track_opens: bool, track_c
         pixel_url = f"{base_url}/api/t/o/{msg_id}.gif"
         out += f'<img src="{html.escape(pixel_url, quote=True)}" width="1" height="1" alt="" style="display:none">'
     return out
+
+
+SIGNOFF_RE = re.compile(
+    r"^(best regards|kind regards|warm regards|best|regards|thanks|thank you|cheers|sincerely|"
+    r"many thanks|with thanks)[,.!]?\s*(.*)$",
+    re.IGNORECASE,
+)
+
+
+def has_signoff(body: str, signature: str = "") -> bool:
+    """True when the body already ends with a sign-off, so appending the
+    configured signature would stack two signatures (e.g. a step body ending
+    "Best, Deepanshu" plus an appended "Kind Regards, Deepanshu Singh...")."""
+    lines = [ln.strip() for ln in (body or "").splitlines() if ln.strip()]
+    if not lines:
+        return False
+    tail = lines[-8:]
+    sig_lines = [ln.strip() for ln in (signature or "").splitlines() if ln.strip()]
+    if sig_lines and all(ln in lines for ln in sig_lines):
+        return True
+    # Any signature line (name/title) already present in the tail.
+    if any(ln in tail for ln in sig_lines if len(ln) > 2):
+        return True
+    for i, line in enumerate(tail):
+        m = SIGNOFF_RE.match(line)
+        if not m:
+            continue
+        rest = (m.group(2) or "").strip(" ,")
+        if rest and len(rest.split()) <= 5 and "http" not in rest and "?" not in rest:
+            return True  # "Best, Deepanshu" on one line
+        following = tail[i + 1] if i + 1 < len(tail) else ""
+        if following and len(following.split()) <= 5 and "http" not in following and "?" not in following:
+            return True  # sign-off line followed by a name line
+    return False
+
+
+def append_signature(body: str, signature: str) -> str:
+    """Append the configured signature unless the body already signs off."""
+    sig = (signature or "").strip()
+    if not sig or has_signoff(body, sig):
+        return body
+    return (body or "").rstrip() + "\n\n" + sig + "\n"
+
+
+def build_message(sender: dict, to: str, subject: str, html_body: str, text_body: str,
+                  in_reply_to: str | None = None, unsubscribe_url: str | None = None,
+                  plain_only: bool = False) -> EmailMessage:
+    """Build the exact MIME message that will be submitted.
+
+    Plain-only sends are a single text/plain part (like a hand-typed Gmail
+    message): no HTML alternative, no pixel, no bulk-mailer fingerprint.
+    Bodies use 7bit/quoted-printable, never base64, and a Date header is
+    always present. Message-ID is generated here (not omitted) because the
+    engine stores it for follow-up threading and bounce/reply matching;
+    omitting it would return an empty ID from both transports and break
+    In-Reply-To on follow-ups.
+    """
+    domain = sender["email"].split("@")[-1]
+    msg = EmailMessage(policy=email.policy.SMTP)
+    msg["From"] = formataddr((sender.get("from_name") or "", sender["email"]))
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = f"<{uuid.uuid4().hex}@{domain}>"
+    if in_reply_to:
+        msg["In-Reply-To"] = in_reply_to
+        msg["References"] = in_reply_to
+    if unsubscribe_url:
+        msg["List-Unsubscribe"] = f"<{unsubscribe_url}>"
+        msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+    msg.set_content(text_body or "", cte="quoted-printable")
+    if not plain_only:
+        msg.add_alternative(html_body or "", subtype="html", cte="quoted-printable")
+    return msg
 
 
 def _smtp(sender: dict) -> smtplib.SMTP:
@@ -137,26 +208,10 @@ def send_email(sender: dict, to: str, subject: str, html_body: str, text_body: s
                in_reply_to: str | None = None, unsubscribe_url: str | None = None,
                plain_only: bool = False) -> str:
     """Send one message; returns the Message-ID header used. If plain_only, no HTML part is attached."""
-    domain = sender["email"].split("@")[-1]
-    message_id = make_msgid(domain=domain)
-    # Plain-text-only mode drops the HTML part entirely — looks hand-typed, no tracking, no bulk-mailer fingerprint.
-    msg: email.message.Message
-    if plain_only:
-        msg = MIMEText(text_body, "plain", "utf-8")
-    else:
-        msg = MIMEMultipart("alternative")
-        msg.attach(MIMEText(text_body, "plain", "utf-8"))
-        msg.attach(MIMEText(html_body, "html", "utf-8"))
-    msg["From"] = formataddr((sender.get("from_name") or "", sender["email"]))
-    msg["To"] = to
-    msg["Subject"] = subject
-    msg["Message-ID"] = message_id
-    if in_reply_to:
-        msg["In-Reply-To"] = in_reply_to
-        msg["References"] = in_reply_to
-    if unsubscribe_url:
-        msg["List-Unsubscribe"] = f"<{unsubscribe_url}>"
-        msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+    msg = build_message(sender, to, subject, html_body, text_body,
+                        in_reply_to=in_reply_to, unsubscribe_url=unsubscribe_url,
+                        plain_only=plain_only)
+    message_id = str(msg["Message-ID"])
     if sender.get("auth_type") == "google_oauth":
         return google_gmail.send_message(sender, msg)
     if os.environ.get("SMTP_GATEWAY_URL", "").strip() and sender.get("smtp_host") == "smtp.gmail.com":
@@ -164,7 +219,7 @@ def send_email(sender: dict, to: str, subject: str, html_body: str, text_body: s
         return smtp_gateway.send_message(sender, to, msg)
     s = _smtp(sender)
     try:
-        s.sendmail(sender["email"], [to], msg.as_string())
+        s.sendmail(sender["email"], [to], msg.as_bytes())
     finally:
         try:
             s.quit()
