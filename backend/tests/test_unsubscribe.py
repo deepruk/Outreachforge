@@ -72,7 +72,7 @@ async def test_post_confirmation_form_unsubscribes_with_page(unsub_calls):
     assert unsub_calls == ["m1"]
 
 
-# --- Short unsubscribe link (/u/<token>); old /api/u/<id> keeps working ---
+# --- Short unsubscribe link (/api/u/<token>); old /api/u/<id> and root /u/<token> keep working ---
 import inspect
 import re
 import string
@@ -80,7 +80,7 @@ import string
 from lib import engine, mailer
 from lib.util import UNSUB_TOKEN_LENGTH, new_unsub_token
 
-SHORT_URL = "https://app.rohenceflow.com/u/x7k2p9Qm4a"
+SHORT_URL = "https://app.rohenceflow.com/api/u/x7k2p9Qm4a"
 
 
 def test_token_is_short_base62_and_unique():
@@ -96,7 +96,7 @@ def test_token_is_short_base62_and_unique():
 def test_plain_text_footer_is_short_and_human():
     body = "Hi Sam,\n\nWorth a look?\n\nBest,\nDeepanshu" + engine.UNSUB_FOOTER.format(url=SHORT_URL)
     assert body.endswith(f"Don't want these emails? Unsubscribe: {SHORT_URL}")
-    assert "/api/u/" not in body
+    assert "app.rohenceflow.com/u/" not in body  # root /u/ rewrite is not deployed
     msg = mailer.build_message(
         {"email": "deep@rohencehq.com", "from_name": "Deepanshu"}, "lead@example.com",
         "Quick question", "", body, unsubscribe_url=SHORT_URL, plain_only=True)
@@ -220,6 +220,7 @@ async def test_get_short_token_shows_confirmation_unknown_is_same_404(monkeypatc
 
 def test_engine_generates_short_url_and_stores_token():
     src = inspect.getsource(engine)
-    assert 'unsub_url = f"{base_url()}/u/{unsub_token}"' in src
+    assert 'unsub_url = f"{base_url()}/api/u/{unsub_token}"' in src
+    assert 'f"{base_url()}/u/{unsub_token}"' not in src  # root /u/ rewrite not deployed
     assert '"unsub_token": unsub_token' in src
     assert "/api/u/{mid}" not in src
