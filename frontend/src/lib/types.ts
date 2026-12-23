@@ -46,6 +46,8 @@ export interface LeadHistory {
 }
 
 export type SenderStatus = "active" | "error" | "paused" | "demo";
+export type EmailProvider = "google" | "microsoft" | "other" | "unknown";
+export type ProviderMatching = "off" | "prefer" | "strict";
 
 export interface SenderIn {
   email: string;
@@ -79,6 +81,7 @@ export interface DnsAuthDomain {
 export interface Sender {
   id: string;
   auth_type?: "smtp" | "google_oauth" | string;
+  provider?: EmailProvider;
   email: string;
   from_name: string;
   smtp_host: string;
@@ -167,6 +170,7 @@ export interface Campaign {
   smart_subject: boolean;
   extra_jitter_minutes: number;
   followup_priority: number;
+  provider_matching: ProviderMatching;
   created_at: string;
   launched_at: string | null;
   stats: StatTotals;
@@ -174,7 +178,7 @@ export interface Campaign {
 }
 
 export type CampaignUpdate = Partial<
-  Pick<Campaign, "name" | "steps" | "sender_ids" | "daily_limit" | "track_opens" | "track_clicks" | "stop_on_reply" | "include_unsubscribe" | "send_days" | "timezone" | "use_lead_timezone" | "gap_min_minutes" | "gap_max_minutes" | "random_start_minutes" | "send_start_hour" | "send_end_hour" | "plain_text_only" | "smart_subject" | "extra_jitter_minutes" | "followup_priority">
+  Pick<Campaign, "name" | "steps" | "sender_ids" | "daily_limit" | "track_opens" | "track_clicks" | "stop_on_reply" | "include_unsubscribe" | "send_days" | "timezone" | "use_lead_timezone" | "gap_min_minutes" | "gap_max_minutes" | "random_start_minutes" | "send_start_hour" | "send_end_hour" | "plain_text_only" | "smart_subject" | "extra_jitter_minutes" | "followup_priority" | "provider_matching">
 >;
 
 // --- AI Rewrite --------------------------------------------------------
@@ -227,6 +231,7 @@ export interface LeadIn {
 }
 
 export interface Lead extends LeadIn {
+  email_provider?: EmailProvider;
   id: string;
   campaign_id: string;
   status: LeadStatus;
@@ -248,6 +253,10 @@ export interface LeadImportResult {
   verified?: number;
   risky?: number;
   verification_unavailable?: boolean;
+  provider_google?: number;
+  provider_microsoft?: number;
+  provider_other?: number;
+  provider_unknown?: number;
 }
 
 export interface SeriesPoint {
