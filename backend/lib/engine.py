@@ -10,6 +10,7 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lib import mailer
+from lib.provider import detect_email_providers, matching_mode, routing_bucket, sender_provider
 from lib.slack import send_hot_reply_notification
 from lib.db import db
 from lib.ramp import effective_daily_limit
@@ -464,14 +465,32 @@ def sender_ready(s: dict) -> bool:
 
 
 def choose_sender(available: list[dict], assigned_sender_id: str | None,
-                  capacity: dict[str, int]) -> dict | None:
-    """Prefer the lead's original sender; otherwise use the available sender with most capacity."""
+                  capacity: dict[str, int], lead_provider: str | None = None,
+                  provider_matching: str = "off") -> dict | None:
+    """Pick a sender for one lead.
+
+    The lead's original sender always wins when available (thread
+    continuity). Otherwise the available sender with most remaining
+    capacity wins, narrowed by provider matching for new leads:
+    "prefer" tries same-provider inboxes first and falls back to any;
+    "strict" only uses same-provider inboxes and returns None (the lead
+    waits) when none is available. Unknown lead providers route as
+    "other". Capacity/cooldown eligibility is the caller's job: only
+    ready senders with capacity belong in ``available``.
+    """
     if not available:
         return None
     if assigned_sender_id:
         original = next((s for s in available if s["id"] == assigned_sender_id), None)
         if original is not None:
             return original
+    if provider_matching in ("prefer", "strict"):
+        bucket = routing_bucket(lead_provider)
+        matching = [s for s in available if sender_provider(s) == bucket]
+        if matching:
+            return max(matching, key=lambda sender: capacity.get(sender["id"], 0))
+        if provider_matching == "strict":
+            return None
     return max(available, key=lambda sender: capacity.get(sender["id"], 0))
 
 
@@ -672,16 +691,43 @@ async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: i
             await db.leads.update_one({"id": lead["id"]}, {"$set": {"status": "completed"}})
             await sync_outreach_lead_to_crm(c["user_id"], {**lead, "status": "completed"})
             continue
-        # Prefer the original sender. If it has exhausted its daily quota or
-        # is resting between sends, use another campaign sender with capacity.
-        # Every follow-up still references the first message's Message-ID below.
+        # Follow-ups keep the original inbox (thread continuity), whatever
+        # the provider-matching mode: if that inbox is resting or out of
+        # daily capacity the lead simply waits for a later tick instead of
+        # switching senders mid-thread. Only when the original inbox is no
+        # longer an active campaign sender do we fall back, so a removed
+        # inbox can't wedge the sequence forever.
         original_sender_id = lead.get("sender_id")
-        sender = choose_sender(avail, original_sender_id, capacity)
-        if original_sender_id and sender["id"] != original_sender_id:
-            log.info(
-                "follow-up sender fallback lead=%s original_sender=%s selected_sender=%s",
-                lead["id"], original_sender_id, sender["id"],
-            )
+        if idx > 0 and original_sender_id:
+            if any(s["id"] == original_sender_id for s in senders):
+                sender = next((s for s in avail if s["id"] == original_sender_id), None)
+                if sender is None:
+                    continue
+            else:
+                sender = choose_sender(avail, None, capacity)
+                log.info(
+                    "follow-up sender fallback lead=%s original_sender=%s selected_sender=%s",
+                    lead["id"], original_sender_id, sender["id"],
+                )
+        else:
+            mode = matching_mode(c)
+            lead_provider = lead.get("email_provider")
+            if mode != "off" and lead_provider not in ("google", "microsoft", "other"):
+                # Backfill leads imported before provider detection existed
+                # (or whose lookup failed): detect once, persist, then route.
+                detected = (await detect_email_providers([lead["email"]])).get(
+                    lead["email"].strip().lower(), "unknown")
+                lead_provider = detected
+                lead = {**lead, "email_provider": detected}
+                await db.leads.update_one(
+                    {"id": lead["id"], "user_id": c["user_id"]},
+                    {"$set": {"email_provider": detected}},
+                )
+            sender = choose_sender(avail, None, capacity,
+                                   lead_provider=lead_provider, provider_matching=mode)
+            if sender is None:
+                # Strict matching with no same-provider inbox ready: wait.
+                continue
         if await db.unsubscribes.find_one({"user_id": c["user_id"], "email": lead["email"]}):
             await db.leads.update_one({"id": lead["id"]}, {"$set": {"status": "unsubscribed", "next_send_at": None}})
             await sync_outreach_lead_to_crm(c["user_id"], {**lead, "status": "unsubscribed"})
@@ -796,6 +842,7 @@ async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: i
         await db.messages.insert_one({
             "id": mid, "user_id": c["user_id"], "campaign_id": c["id"], "lead_id": lead["id"],
             "sender_id": sender["id"], "step_index": idx, "variant": variant, "to_email": lead["email"], "subject": subject,
+            "sender_provider": sender_provider(sender), "lead_provider": lead.get("email_provider") or "unknown",
             "body": body, "message_id_header": header_id, "unsub_token": unsub_token,
             "sent_at": now(), "opened_at": None,
             "open_count": 0, "last_opened_at": None, "clicked_at": None, "click_count": 0,
