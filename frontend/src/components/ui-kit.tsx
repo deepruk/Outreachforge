@@ -39,7 +39,7 @@ export function Pill({ cls, children, testId, dot }: { cls: string; children: Re
 export function RateBar({ value, color = "bg-blue-500" }: { value: number; color?: string }) {
   return (
     <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-      <div className={cn("h-full rounded-full transition-[width] duration-500", color)} style={{ width: `${Math.min(100, value)}%` }} />
+      <div className={cn("h-full rounded-full transition-[width] duration-500", color)} style={{ width: `${Math.min(100, Math.max(0, Number.isFinite(value) ? value : 0))}%` }} />
     </div>
   );
 }
