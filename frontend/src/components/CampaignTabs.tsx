@@ -18,6 +18,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 
+const PROVIDER_LABEL: Record<string, { label: string; cls: string }> = {
+  google: { label: "Google", cls: "border-blue-500/30 bg-blue-500/10 text-blue-300" },
+  microsoft: { label: "Microsoft", cls: "border-sky-500/30 bg-sky-500/10 text-sky-300" },
+  other: { label: "Other / SMTP", cls: "border-border bg-muted text-muted-foreground" },
+  unknown: { label: "Unknown", cls: "border-amber-500/30 bg-amber-500/10 text-amber-300" },
+};
+
 // ---------------- CSV ----------------
 function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
@@ -104,6 +111,7 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
   const qc = useQueryClient();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("all");
+  const [provider, setProvider] = useState("all");
   const [preview, setPreview] = useState<{ leads: LeadIn[]; invalid: number; customCols: string[]; file: string; columns: { label: string; key: string; index: number }[]; sourceRows: string[][]; autoMap: Record<number, string> } | null>(null);
   const [columnMapping, setColumnMapping] = useState<Record<number, string>>({});
   const [drag, setDrag] = useState(false);
@@ -113,8 +121,8 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const leads = useQuery({
-    queryKey: ["leads", campaign.id, q, status],
-    queryFn: () => apiGet<Lead[]>(`/campaigns/${campaign.id}/leads?q=${encodeURIComponent(q)}&status=${status}`),
+    queryKey: ["leads", campaign.id, q, status, provider],
+    queryFn: () => apiGet<Lead[]>(`/campaigns/${campaign.id}/leads?q=${encodeURIComponent(q)}&status=${status}&provider=${provider}`),
   });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["leads", campaign.id] });
@@ -131,6 +139,7 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
       let suppressed = 0;
       let crossCampaign = 0;
       let invalid = 0;
+      const providers = { google: 0, microsoft: 0, other: 0, unknown: 0 };
       setImportProgress({ done: 0, total: list.length });
       for (let offset = 0; offset < list.length; offset += batchSize) {
         const batch = list.slice(offset, offset + batchSize);
@@ -140,12 +149,16 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
         suppressed += result.skipped_suppressed ?? 0;
         crossCampaign += result.skipped_cross_campaign ?? 0;
         invalid += result.skipped_invalid ?? 0;
+        providers.google += result.provider_google ?? 0;
+        providers.microsoft += result.provider_microsoft ?? 0;
+        providers.other += result.provider_other ?? 0;
+        providers.unknown += result.provider_unknown ?? 0;
         setImportProgress({ done: Math.min(offset + batch.length, list.length), total: list.length });
       }
-      return { added, skipped, suppressed, crossCampaign, invalid };
+      return { added, skipped, suppressed, crossCampaign, invalid, providers };
     },
     onSuccess: (r) => {
-      toast.success(`${r.added} leads added${r.skipped ? `, ${r.skipped} skipped (${r.crossCampaign} in other campaigns, ${r.suppressed} suppressed, ${r.invalid} invalid)` : ""}`);
+      toast.success(`${r.added} leads added (${r.providers.google} Google, ${r.providers.microsoft} Microsoft, ${r.providers.other} other${r.providers.unknown ? `, ${r.providers.unknown} unknown` : ""})${r.skipped ? `, ${r.skipped} skipped (${r.crossCampaign} in other campaigns, ${r.suppressed} suppressed, ${r.invalid} invalid)` : ""}`);
       setPreview(null);
       setManual(false);
       setOne({ email: "", first_name: "", last_name: "", company: "", title: "", timezone: "", custom: {} });
@@ -257,6 +270,15 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
                 <SelectItem value="replied" data-testid="lead-status-replied">Replied</SelectItem>
               </SelectContent>
             </Select>
+            <Select value={provider} onValueChange={(v: string) => setProvider(v)}>
+              <SelectTrigger size="sm" className="w-36" data-testid="lead-provider-filter">
+                <SelectValue>{(v) => (v === "all" ? "All providers" : PROVIDER_LABEL[v]?.label ?? v)}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All providers</SelectItem>
+                {Object.entries(PROVIDER_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
             <Button variant="outline" size="sm" onClick={() => { window.location.assign(`/api/campaigns/${campaign.id}/leads/export`); }} data-testid="leads-export-button">
               <Download className="size-4" /> Export CSV
             </Button>
@@ -280,6 +302,7 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
                 <th className="px-3 py-2.5 font-semibold"><input type="checkbox" aria-label="Select all visible leads" data-testid="leads-select-visible" checked={allVisibleSelected} onChange={(e) => toggleVisible(e.target.checked)} className="size-4 accent-cyan-500" /></th>
                 <th className="px-5 py-2.5 font-semibold">Contact</th>
                 <th className="px-3 py-2.5 font-semibold">Company</th>
+                <th className="px-3 py-2.5 font-semibold">Provider</th>
                 <th className="px-3 py-2.5 font-semibold">Status</th>
                 <th className="px-3 py-2.5 font-semibold">Step</th>
                 <th className="px-3 py-2.5 font-semibold">Engagement</th>
@@ -306,6 +329,7 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
                       </p>
                     )}
                   </td>
+                  <td className="px-3 py-2.5"><Pill cls={PROVIDER_LABEL[l.email_provider ?? "unknown"].cls}>{PROVIDER_LABEL[l.email_provider ?? "unknown"].label}</Pill></td>
                   <td className="px-3 py-2.5"><Pill cls={LEAD_STATUS[l.status].cls}>{LEAD_STATUS[l.status].label}</Pill></td>
                   <td className="px-3 py-2.5 font-mono text-xs text-muted-foreground">{Math.min(l.current_step, campaign.steps.length)}/{campaign.steps.length}</td>
                   <td className="px-3 py-2.5">
@@ -327,7 +351,7 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
                 </tr>
               ))}
               {leads.data && rows.length === 0 && (
-                <tr><td colSpan={8} className="px-5 py-12 text-center text-sm text-muted-foreground" data-testid="leads-empty">No leads yet — upload a CSV to get started.</td></tr>
+                <tr><td colSpan={9} className="px-5 py-12 text-center text-sm text-muted-foreground" data-testid="leads-empty">No leads yet — upload a CSV to get started.</td></tr>
               )}
             </tbody>
           </table>
@@ -1352,6 +1376,7 @@ export function SettingsTab({ campaign }: { campaign: Campaign }) {
     plain_text_only: campaign.plain_text_only, smart_subject: campaign.smart_subject,
     extra_jitter_minutes: campaign.extra_jitter_minutes,
     followup_priority: campaign.followup_priority,
+    provider_matching: campaign.provider_matching ?? "off",
   });
   const save = useMutation({
     mutationFn: () => apiPut<Campaign>(`/campaigns/${campaign.id}`, s),
@@ -1380,6 +1405,7 @@ export function SettingsTab({ campaign }: { campaign: Campaign }) {
                     <p className="truncate font-mono text-sm text-foreground/90">{x.email}</p>
                     <p className="text-xs text-muted-foreground">{x.from_name || "No display name"} · {x.daily_limit}/day</p>
                   </div>
+                  <Pill cls={PROVIDER_LABEL[x.provider ?? "other"].cls}>{PROVIDER_LABEL[x.provider ?? "other"].label}</Pill>
                   {x.status === "error" && <Pill cls="border-red-500/30 bg-red-500/10 text-red-300">Error</Pill>}
                 </label>
               </li>
@@ -1607,6 +1633,30 @@ export function SettingsTab({ campaign }: { campaign: Campaign }) {
             <p className="text-xs text-muted-foreground">
               When the engine has limited daily capacity, this decides who gets served first. Drag right to drain follow-ups before touching new leads (keeps conversations warm). Drag left to prioritize fresh outreach.
             </p>
+          </div>
+        </Panel>
+        <Panel title={<span className="flex items-center gap-2"><Shuffle className="size-4 text-cyan" />Provider matching</span>} testId="settings-provider-matching-panel">
+          <div className="space-y-3 p-5">
+            <p className="text-xs text-muted-foreground">
+              Send Google leads from Google inboxes and Microsoft leads from Microsoft inboxes — same-provider mail usually inboxes better. Provider is detected from each lead domain's MX records on import. Follow-ups always stay on the original inbox.
+            </p>
+            <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Provider matching mode">
+              {([
+                ["off", "Off", "Any inbox"],
+                ["prefer", "Prefer", "Match first, then any"],
+                ["strict", "Strict", "Match only — leads wait"],
+              ] as const).map(([value, label, hint]) => (
+                <button key={value} type="button" onClick={() => setS({ ...s, provider_matching: value })}
+                  className={cn("rounded-lg border px-2 py-2 text-left transition-colors", s.provider_matching === value ? "border-cyan-500/50 bg-cyan-500/10" : "border-border hover:border-foreground/20")}
+                  data-testid={`settings-provider-matching-${value}`} aria-pressed={s.provider_matching === value}>
+                  <span className="block text-sm font-medium text-foreground">{label}</span>
+                  <span className="block text-[11px] text-muted-foreground">{hint}</span>
+                </button>
+              ))}
+            </div>
+            {s.provider_matching === "strict" && (
+              <p className="text-xs text-amber-300">Strict can slow sending: if most leads are Google but few inboxes are, those leads wait for a Google inbox instead of using a free Microsoft one.</p>
+            )}
           </div>
         </Panel>
         <Button className="w-full" onClick={() => save.mutate()} disabled={save.isPending} data-testid="settings-save-button">
