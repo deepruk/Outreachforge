@@ -10,6 +10,7 @@ from lib import mailer
 from lib.auth import current_user
 from lib.db import db
 from lib.engine import decide_winner, in_send_window, zone
+from lib.provider import detect_email_providers
 from lib.ramp import effective_daily_limit
 from lib.verification import verify_emails
 from lib.util import start_of_today
@@ -72,6 +73,9 @@ async def create_campaign(body: CampaignCreate, user: dict = Depends(current_use
         "send_days": [0, 1, 2, 3, 4], "timezone": "UTC", "use_lead_timezone": False,
         "gap_min_minutes": 10, "gap_max_minutes": 15, "random_start_minutes": 30, "send_start_hour": 0, "send_end_hour": 24,
         "plain_text_only": True, "smart_subject": False, "extra_jitter_minutes": 0, "followup_priority": 50,
+        # New campaigns prefer same-provider inboxes; existing campaigns
+        # without the field stay "off" until the user enables matching.
+        "provider_matching": "prefer",
         "created_at": now(), "launched_at": None,
     }
     await db.campaigns.insert_one(c)
@@ -373,7 +377,7 @@ async def _engagement_lead_ids(campaign_id: str, kind: str) -> list[str]:
 
 
 @router.get("/{cid}/leads", response_model=list[LeadOut])
-async def list_leads(cid: str, q: str = "", status: Optional[str] = None, user: dict = Depends(current_user)):
+async def list_leads(cid: str, q: str = "", status: Optional[str] = None, provider: Optional[str] = None, user: dict = Depends(current_user)):
     await _get(user, cid)
     flt: dict = {"campaign_id": cid}
     if status and status != "all":
@@ -382,6 +386,8 @@ async def list_leads(cid: str, q: str = "", status: Optional[str] = None, user: 
             flt["id"] = {"$in": engaged}
         else:
             flt["status"] = status
+    if provider and provider != "all":
+        flt["email_provider"] = provider
     if q:
         flt["$or"] = [{f: {"$regex": q, "$options": "i"}} for f in ("email", "first_name", "last_name", "company")]
     docs = await db.leads.find(flt, {"_id": 0}).sort("created_at", -1).to_list(5000)
@@ -405,7 +411,7 @@ async def export_leads(cid: str, user: dict = Depends(current_user)):
     opened = set(await db.messages.distinct("lead_id", {"lead_id": {"$in": ids}, "$or": [{"opened_at": {"$ne": None}}, {"open_count": {"$gt": 0}}]}))
     clicked = set(await db.messages.distinct("lead_id", {"lead_id": {"$in": ids}, "$or": [{"clicked_at": {"$ne": None}}, {"click_count": {"$gt": 0}}]}))
     custom_cols = sorted({k for d in docs for k in (d.get("custom") or {}).keys()})
-    base_cols = ["email", "first_name", "last_name", "company", "title", "timezone",
+    base_cols = ["email", "first_name", "last_name", "company", "title", "timezone", "email_provider",
                  "status", "current_step", "opened", "clicked", "last_sent_at", "created_at"]
     cols = base_cols + custom_cols
     buf = io.StringIO()
@@ -414,7 +420,7 @@ async def export_leads(cid: str, user: dict = Depends(current_user)):
     for d in docs:
         row: list = [
             d.get("email", ""), d.get("first_name", ""), d.get("last_name", ""),
-            d.get("company", ""), d.get("title", ""), d.get("timezone", ""),
+            d.get("company", ""), d.get("title", ""), d.get("timezone", ""), d.get("email_provider", "unknown"),
             d.get("status", ""), d.get("current_step", 0),
             "yes" if d["id"] in opened else "no",
             "yes" if d["id"] in clicked else "no",
@@ -548,6 +554,15 @@ async def import_leads(cid: str, body: LeadImport, user: dict = Depends(current_
             "next_send_at": now() if c["status"] == "active" else None,
             "last_sent_at": None, "created_at": now(),
         })
+    # Provider detection (MX lookup per unique domain, cached). Failure
+    # marks the lead "unknown" and never blocks the import.
+    provider_counts = {"provider_google": 0, "provider_microsoft": 0,
+                       "provider_other": 0, "provider_unknown": 0}
+    if docs:
+        providers = await detect_email_providers([d["email"] for d in docs])
+        for d in docs:
+            d["email_provider"] = providers.get(d["email"], "unknown")
+            provider_counts[f"provider_{d['email_provider']}"] += 1
     if fields:
         await db.campaigns.update_one({"id": cid}, {"$addToSet": {"custom_fields": {"$each": sorted(fields)}}})
     if docs:
@@ -557,7 +572,8 @@ async def import_leads(cid: str, body: LeadImport, user: dict = Depends(current_
     skipped = sum(counts[k] for k in ("skipped_duplicates", "skipped_cross_campaign",
                                       "skipped_suppressed", "skipped_invalid"))
     return LeadImportResult(added=len(docs), skipped=skipped,
-                            verification_unavailable=verification_unavailable, **counts)
+                            verification_unavailable=verification_unavailable,
+                            **counts, **provider_counts)
 
 
 async def _delete_linked_crm_leads(user_id: str, lead_ids: list[str]) -> int:

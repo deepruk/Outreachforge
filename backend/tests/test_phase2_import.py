@@ -1,7 +1,17 @@
 """Phase 2 import: cross-campaign dedupe, suppression, verification."""
 import asyncio
 
+import pytest
+
 import routers.campaigns as campaigns
+
+
+@pytest.fixture(autouse=True)
+def _no_provider_dns(monkeypatch):
+    """Keep import tests offline: provider detection is covered separately."""
+    async def fake_detect(emails):
+        return {e: "unknown" for e in emails}
+    monkeypatch.setattr(campaigns, "detect_email_providers", fake_detect)
 from models.schemas import LeadImport
 
 

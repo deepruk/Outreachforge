@@ -14,6 +14,7 @@ from lib.google_gmail import encrypt_refresh_token, encrypt_sender_password
 from lib.auth import current_user
 from lib.db import db
 from lib.dns_auth import check_domain
+from lib.provider import sender_provider
 from lib.ramp import effective_daily_limit
 from lib.sender_health import compute_health
 from lib.util import new_id, now, start_of_today
@@ -172,8 +173,8 @@ async def _out(s: dict) -> SenderOut:
     replies = await db.threads.count_documents({"sender_id": s["id"]})
     limit = effective_daily_limit(s, sent_total)
     health = await compute_health(db, s)
-    payload = {k: v for k, v in s.items() if k in SenderOut.model_fields and k != "effective_limit"}
-    return SenderOut(**payload, sent_today=sent_today, sent_total=sent_total, reply_count=replies,
+    payload = {k: v for k, v in s.items() if k in SenderOut.model_fields and k not in ("effective_limit", "provider")}
+    return SenderOut(**payload, provider=sender_provider(s), sent_today=sent_today, sent_total=sent_total, reply_count=replies,
                      effective_limit=limit, **health)
 
 
@@ -256,12 +257,13 @@ async def list_senders(user: dict = Depends(current_user)):
         payload = {
             k: v for k, v in sender.items()
             if k in SenderOut.model_fields and k not in {
-                "effective_limit", "sent_today", "sent_total", "reply_count",
+                "provider", "effective_limit", "sent_today", "sent_total", "reply_count",
                 "sending_health", "bounce_rate_14d", "reply_rate_14d", "sent_14d"
             }
         }
         result.append(SenderOut(
             **payload,
+            provider=sender_provider(sender),
             effective_limit=effective_daily_limit(sender, int(stats.get("sent_total", 0))),
             sent_today=int(stats.get("sent_today", 0)),
             sent_total=int(stats.get("sent_total", 0)),
