@@ -37,4 +37,7 @@ def days_ago(d: int) -> datetime:
 
 
 def pct(a: int, b: int) -> float:
-    return round(a * 100.0 / b, 1) if b else 0.0
+    """Percentage, always clamped to 0-100 (rates/progress can never exceed it)."""
+    if not b:
+        return 0.0
+    return round(min(100.0, max(0.0, a * 100.0 / b)), 1)

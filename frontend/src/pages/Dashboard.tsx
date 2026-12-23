@@ -5,7 +5,7 @@ import { ArrowUpRight, BarChart3, Check, Plus, Eye, Inbox, MessageSquareReply, M
 import { apiGet } from "@/lib/api";
 import type { Analytics, Campaign, Sender, Thread, User } from "@/lib/types";
 import { buttonVariants } from "@/components/ui/button";
-import { CAMPAIGN_STATUS, THREAD_LABEL, fmt, pctFmt, timeAgo } from "@/lib/format";
+import { CAMPAIGN_STATUS, THREAD_LABEL, clampPct, fmt, pctFmt, timeAgo } from "@/lib/format";
 import AppShell, { PageHeader } from "@/components/AppShell";
 import { Panel, PerformanceChart, Pill, RateBar, SeriesToggles, StatCard, type SeriesKey } from "@/components/ui-kit";
 
@@ -99,8 +99,8 @@ export default function Dashboard() {
                   <div className="mt-1"><Pill cls={CAMPAIGN_STATUS[c.status].cls} dot={CAMPAIGN_STATUS[c.status].dot}>{CAMPAIGN_STATUS[c.status].label}</Pill></div>
                 </div>
                 <div className="col-span-6 sm:col-span-3">
-                  <p className="mb-1 font-mono text-[11px] text-muted-foreground">{c.progress.toFixed(0)}% complete</p>
-                  <RateBar value={c.progress} />
+                  <p className="mb-1 font-mono text-[11px] text-muted-foreground">{clampPct(c.progress).toFixed(0)}% complete</p>
+                  <RateBar value={clampPct(c.progress)} />
                 </div>
                 <div className="col-span-6 grid grid-cols-3 gap-2 text-right font-mono text-xs sm:col-span-4">
                   <span><span className="block text-[10px] uppercase text-muted-foreground">Open</span>{pctFmt(c.stats.open_rate)}</span>

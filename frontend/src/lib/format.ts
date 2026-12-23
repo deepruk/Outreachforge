@@ -16,6 +16,8 @@ export function errMsg(e: unknown, fallback = "Something went wrong"): string {
 
 export const fmt = (n: number) => n.toLocaleString();
 export const pctFmt = (n: number) => `${n.toFixed(1)}%`;
+/** Clamp a percentage to 0-100 for display (progress can never exceed 100%). */
+export const clampPct = (n: number) => Math.min(100, Math.max(0, Number.isFinite(n) ? n : 0));
 
 export function timeAgo(iso: string | null): string {
   if (!iso) return "—";
