@@ -565,6 +565,11 @@ export default function SenderAccounts() {
                           )}
                           <span className="truncate max-w-[140px]">{vendor}</span>
                         </span>
+                        <span className="mt-1 block">
+                          <Pill cls={s.provider === "google" ? "border-blue-500/30 bg-blue-500/10 text-blue-300" : s.provider === "microsoft" ? "border-sky-500/30 bg-sky-500/10 text-sky-300" : "border-border bg-muted text-muted-foreground"} testId={`sender-provider-${s.id}`}>
+                            {s.provider === "google" ? "Google" : s.provider === "microsoft" ? "Microsoft" : "Other / SMTP"}
+                          </Pill>
+                        </span>
                       </td>
                       <td className="px-3 py-3">
                         <div className="flex items-center gap-2">
