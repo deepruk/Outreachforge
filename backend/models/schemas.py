@@ -77,6 +77,7 @@ class SenderUpdate(BaseModel):
 class SenderOut(BaseModel):
     id: str
     auth_type: str = "smtp"
+    provider: str = "other"  # derived: google | microsoft | other
     email: str
     from_name: str
     smtp_host: str
@@ -154,6 +155,7 @@ class CampaignUpdate(BaseModel):
     smart_subject: Optional[bool] = None
     extra_jitter_minutes: Optional[int] = Field(default=None, ge=0, le=30)
     followup_priority: Optional[int] = Field(default=None, ge=0, le=100)
+    provider_matching: Optional[Literal["off", "prefer", "strict"]] = None
 
 
 class CampaignTestEmailIn(BaseModel):
@@ -212,6 +214,7 @@ class CampaignOut(BaseModel):
     smart_subject: bool = False
     extra_jitter_minutes: int = 0
     followup_priority: int = 50
+    provider_matching: Literal["off", "prefer", "strict"] = "off"
     created_at: datetime
     launched_at: Optional[datetime] = None
     stats: StatTotals
@@ -250,6 +253,10 @@ class LeadImportResult(BaseModel):
     verified: int = 0
     risky: int = 0
     verification_unavailable: bool = False
+    provider_google: int = 0
+    provider_microsoft: int = 0
+    provider_other: int = 0
+    provider_unknown: int = 0
 
 
 class LeadOut(BaseModel):
@@ -264,6 +271,7 @@ class LeadOut(BaseModel):
     custom: dict[str, str] = {}
     status: LeadStatus
     email_status: str = ""
+    email_provider: str = "unknown"  # google | microsoft | other | unknown
     current_step: int
     next_send_at: Optional[datetime] = None
     last_sent_at: Optional[datetime] = None
