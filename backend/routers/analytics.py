@@ -29,7 +29,9 @@ AUTOMATED_OPEN_UA = (
 async def analytics(days: int = Query(14, ge=1, le=365), user: dict = Depends(current_user)):
     since = days_ago(days)
     msgs = await db.messages.find({"user_id": user["id"], "sent_at": {"$gte": since}}, PROJ).to_list(200000)
-    leads = await db.leads.count_documents({"user_id": user["id"]})
+    lead_ids = {r["id"] async for r in db.leads.find(
+        {"user_id": user["id"]}, {"_id": 0, "id": 1}) if r.get("id")}
+    leads = len(lead_ids)
     camps = await db.campaigns.find({"user_id": user["id"]}, {"_id": 0, "id": 1, "name": 1, "status": 1}).to_list(1000)
     totals = await campaign_totals(user["id"], [c["id"] for c in camps], since=since)
     rows = []
@@ -39,7 +41,8 @@ async def analytics(days: int = Query(14, ge=1, le=365), user: dict = Depends(cu
         rows.append(CampaignRow(id=c["id"], name=c["name"], status=c["status"], stats=StatTotals(**t)))
     rows.sort(key=lambda r: r.stats.sent, reverse=True)
     positive = sum(t["positive_replied"] for t in totals.values())
-    return AnalyticsOut(totals=StatTotals(**totals_from(msgs, leads, positive)), series=build_series(msgs, days),
+    return AnalyticsOut(totals=StatTotals(**totals_from(msgs, leads, positive, current_lead_ids=lead_ids)),
+                        series=build_series(msgs, days),
                         campaigns=rows, steps=[])
 
 

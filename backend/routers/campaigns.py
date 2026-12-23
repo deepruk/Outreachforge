@@ -252,8 +252,10 @@ async def campaign_analytics(cid: str, days: int = Query(14, ge=1, le=365), user
         if (st.get("subject_b") or "").strip() or (st.get("body_b") or "").strip():
             await decide_winner(c, i, st)
     msgs = await db.messages.find({"campaign_id": cid}, PROJ).to_list(200000)
-    leads = await db.leads.count_documents({"campaign_id": cid})
-    return AnalyticsOut(totals=StatTotals(**totals_from(msgs, leads)), series=build_series(msgs, days),
+    lead_ids = {r["id"] async for r in db.leads.find(
+        {"campaign_id": cid}, {"_id": 0, "id": 1}) if r.get("id")}
+    return AnalyticsOut(totals=StatTotals(**totals_from(msgs, len(lead_ids), current_lead_ids=lead_ids)),
+                        series=build_series(msgs, days),
                         campaigns=[], steps=build_steps(msgs, c.get("steps") or []))
 
 
