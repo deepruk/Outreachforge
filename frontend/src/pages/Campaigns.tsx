@@ -5,7 +5,7 @@ import { Loader2, Mail, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { apiGet, apiPost } from "@/lib/api";
 import type { Campaign, CampaignStatus } from "@/lib/types";
-import { CAMPAIGN_STATUS, errMsg, fmt, pctFmt, timeAgo } from "@/lib/format";
+import { CAMPAIGN_STATUS, clampPct, errMsg, fmt, pctFmt, timeAgo } from "@/lib/format";
 import AppShell, { PageHeader } from "@/components/AppShell";
 import { EmptyState, Pill, RateBar } from "@/components/ui-kit";
 import { Button } from "@/components/ui/button";
@@ -114,8 +114,8 @@ export default function Campaigns() {
                 </div>
               </div>
               <div className="col-span-2 md:col-span-2">
-                <p className="mb-1 font-mono text-[11px] text-muted-foreground">{c.progress.toFixed(0)}%</p>
-                <RateBar value={c.progress} />
+                <p className="mb-1 font-mono text-[11px] text-muted-foreground">{clampPct(c.progress).toFixed(0)}%</p>
+                <RateBar value={clampPct(c.progress)} />
               </div>
               <Metric className="md:col-span-1" label="Leads" v={fmt(c.stats.leads)} />
               <Metric className="md:col-span-1" label="Sent" v={fmt(c.stats.sent)} />

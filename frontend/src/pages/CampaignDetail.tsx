@@ -5,7 +5,7 @@ import { ArrowLeft, Eye, Gauge, Timer, Workflow, Loader2, MessageSquareReply, Mo
 import { toast } from "sonner";
 import { apiDelete, apiGet, apiPost } from "@/lib/api";
 import type { Analytics, Campaign, CampaignLive } from "@/lib/types";
-import { CAMPAIGN_STATUS, errMsg, fmt, pctFmt } from "@/lib/format";
+import { CAMPAIGN_STATUS, clampPct, errMsg, fmt, pctFmt } from "@/lib/format";
 import AppShell from "@/components/AppShell";
 import { LeadsTab, SequenceTab, SettingsTab } from "@/components/CampaignTabs";
 import { Panel, PerformanceChart, Pill, RateBar, SeriesToggles, StatCard, type SeriesKey } from "@/components/ui-kit";
@@ -195,7 +195,7 @@ export default function CampaignDetail() {
           {camp && st && (
             <div className="mt-2 flex flex-wrap items-center gap-3">
               <Pill cls={st.cls} dot={st.dot} testId="campaign-status-badge">{st.label}</Pill>
-              <span className="text-xs text-muted-foreground">{camp.steps.length} steps · {camp.sender_ids.length} inboxes · {camp.progress.toFixed(0)}% complete</span>
+              <span className="text-xs text-muted-foreground">{camp.steps.length} steps · {camp.sender_ids.length} inboxes · {clampPct(camp.progress).toFixed(0)}% complete</span>
             </div>
           )}
         </div>
