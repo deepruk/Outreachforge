@@ -138,3 +138,29 @@ def routing_bucket(provider: str | None) -> str:
 def matching_mode(campaign: dict) -> str:
     mode = str((campaign or {}).get("provider_matching") or "off").lower()
     return mode if mode in MATCHING_MODES else "off"
+
+
+async def detect_mx_presence(emails: list[str]) -> dict[str, str]:
+    """Map email -> "mx" | "no_mx" | "unknown" (lookup failed).
+
+    Distinguishes a domain that definitively has no MX records from a
+    DNS lookup failure, so free import checks can skip the former and
+    only flag the latter. Known consumer domains always have MX.
+    """
+    domains = sorted({email_domain(e) for e in emails if email_domain(e)})
+    semaphore = asyncio.Semaphore(MAX_CONCURRENT_LOOKUPS)
+
+    def lookup(domain: str) -> str:
+        if domain in _KNOWN_DOMAINS:
+            return "mx"
+        try:
+            return "mx" if _doh_mx_query(domain) else "no_mx"
+        except Exception:  # noqa: BLE001
+            return "unknown"
+
+    async def run(domain: str) -> tuple[str, str]:
+        async with semaphore:
+            return domain, await asyncio.to_thread(lookup, domain)
+
+    by_domain = dict(await asyncio.gather(*(run(d) for d in domains))) if domains else {}
+    return {(e or "").strip().lower(): by_domain.get(email_domain(e), "unknown") for e in emails}
