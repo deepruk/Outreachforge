@@ -69,6 +69,7 @@ class SenderUpdate(BaseModel):
     ramp_start_limit: Optional[int] = Field(default=None, ge=1, le=500)
     ramp_increment: Optional[int] = Field(default=None, ge=0, le=100)
     status: Optional[Literal["active", "paused"]] = None
+    guardrail_enabled: Optional[bool] = None
     smtp_pass: Optional[str] = None
     imap_pass: Optional[str] = None
     signatures: Optional[list[str]] = Field(default=None, max_length=5)
@@ -103,6 +104,15 @@ class SenderOut(BaseModel):
     sent_total: int = 0
     reply_count: int = 0
     last_synced_at: Optional[datetime] = None
+    guardrail_enabled: bool = True
+    guardrail_status: str = "ok"  # ok | resting | ramping
+    guardrail_reason: str = ""
+    guardrail_rest_until: Optional[datetime] = None
+    guardrail_ramp_started_at: Optional[datetime] = None
+    guardrail_bounce_rate_14d: float = 0.0
+    guardrail_complaint_rate_14d: float = 0.0
+    imap_auth_failures: int = 0
+    imap_next_retry_at: Optional[datetime] = None
     created_at: datetime
 
 
@@ -156,6 +166,18 @@ class CampaignUpdate(BaseModel):
     extra_jitter_minutes: Optional[int] = Field(default=None, ge=0, le=30)
     followup_priority: Optional[int] = Field(default=None, ge=0, le=100)
     provider_matching: Optional[Literal["off", "prefer", "strict"]] = None
+    inbox_guardrail_enabled: Optional[bool] = None
+    guardrail_bounce_rate_pct: Optional[float] = Field(default=None, ge=0.1, le=50)
+    guardrail_complaint_rate_pct: Optional[float] = Field(default=None, ge=0.1, le=50)
+    guardrail_min_sent: Optional[int] = Field(default=None, ge=10, le=10000)
+    guardrail_rest_days: Optional[int] = Field(default=None, ge=1, le=30)
+    domain_daily_cap: Optional[int] = Field(default=None, ge=0, le=10000)
+    volume_variation_enabled: Optional[bool] = None
+    volume_variation_pct: Optional[int] = Field(default=None, ge=0, le=80)
+    friday_light_enabled: Optional[bool] = None
+    holiday_country: Optional[Literal["US", "UK", "IN", "none"]] = None
+    skip_holidays: Optional[bool] = None
+    positive_draft_enabled: Optional[bool] = None
 
 
 class CampaignTestEmailIn(BaseModel):
@@ -215,6 +237,19 @@ class CampaignOut(BaseModel):
     extra_jitter_minutes: int = 0
     followup_priority: int = 50
     provider_matching: Literal["off", "prefer", "strict"] = "off"
+    inbox_guardrail_enabled: bool = True
+    guardrail_bounce_rate_pct: float = 5.0
+    guardrail_complaint_rate_pct: float = 2.0
+    guardrail_min_sent: int = 50
+    guardrail_rest_days: int = 3
+    domain_daily_cap: int = 0  # 0 = no domain cap (existing campaigns)
+    volume_variation_enabled: bool = False
+    volume_variation_pct: int = 30
+    friday_light_enabled: bool = True
+    holiday_country: Literal["US", "UK", "IN", "none"] = "US"
+    skip_holidays: bool = True
+    next_holiday: str = ""
+    positive_draft_enabled: bool = True
     created_at: datetime
     launched_at: Optional[datetime] = None
     stats: StatTotals
@@ -238,6 +273,7 @@ class LeadIn(BaseModel):
 class LeadImport(BaseModel):
     leads: list[LeadIn] = Field(max_length=10000)
     verify_emails: bool = False
+    free_checks: bool = True
     verification_provider: Optional[Literal["neverbounce", "zerobounce"]] = None
     skip_invalid: bool = True
     allow_cross_campaign_duplicates: bool = False
@@ -257,6 +293,10 @@ class LeadImportResult(BaseModel):
     provider_microsoft: int = 0
     provider_other: int = 0
     provider_unknown: int = 0
+    free_checked: int = 0
+    free_risky: int = 0
+    skipped_no_mx: int = 0
+    timezone_inferred: int = 0
 
 
 class LeadOut(BaseModel):
@@ -271,6 +311,7 @@ class LeadOut(BaseModel):
     custom: dict[str, str] = {}
     status: LeadStatus
     email_status: str = ""
+    email_risk_flags: list[str] = []
     email_provider: str = "unknown"  # google | microsoft | other | unknown
     current_step: int
     next_send_at: Optional[datetime] = None
@@ -344,6 +385,8 @@ class ThreadOut(BaseModel):
     last_at: datetime
     unread: bool
     label: ThreadLabel
+    suggested_reply: str = ""
+    suggested_reply_at: Optional[datetime] = None
 
 
 class ThreadMessage(BaseModel):
@@ -398,6 +441,25 @@ class SyncResult(BaseModel):
     new_replies: int
     errors: list[str]
 
+
+# ---------- placement seed tests ----------
+class SeedInboxIn(BaseModel):
+    email: EmailStr
+    label: str = Field(default="", max_length=80)
+
+class SeedInboxOut(BaseModel):
+    id: str
+    email: str
+    label: str = ""
+    provider: str = "unknown"
+    created_at: datetime
+
+class PlacementRunIn(BaseModel):
+    sender_id: str = Field(min_length=1, max_length=200)
+    seed_ids: list[str] = Field(default_factory=list, max_length=50)
+
+class PlacementMarkIn(BaseModel):
+    result: Literal["inbox", "spam", "missing", "pending"]
 
 # ---------- notifications ----------
 NotificationLabel = Literal["new_reply", "interested", "meeting_booked", "not_interested", "out_of_office", "wrong_person"]
