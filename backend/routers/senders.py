@@ -319,8 +319,21 @@ async def update_sender(sid: str, body: SenderUpdate, user: dict = Depends(curre
         upd.pop("status", None)
     if upd.get("status") == "active":
         upd["last_error"] = ""
+        upd.update(guardrail_status="ok", guardrail_reason="",
+                   guardrail_rest_until=None, guardrail_ramp_started_at=None,
+                   imap_auth_failures=0, imap_next_retry_at=None)
     if upd:
         await db.senders.update_one({"id": sid}, {"$set": upd})
+    return await _out(await _get(user, sid))
+
+
+@router.post("/{sid}/guardrail/resume", response_model=SenderOut)
+async def resume_guardrail(sid: str, user: dict = Depends(current_user)):
+    """Manual override: end an inbox rest/ramp immediately."""
+    await _get(user, sid)
+    await db.senders.update_one({"id": sid, "user_id": user["id"]}, {"$set": {
+        "guardrail_status": "ok", "guardrail_reason": "",
+        "guardrail_rest_until": None, "guardrail_ramp_started_at": None}})
     return await _out(await _get(user, sid))
 
 
