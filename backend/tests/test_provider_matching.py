@@ -183,6 +183,9 @@ def test_import_detects_providers_and_reports_split(monkeypatch):
         return {e: mapping.get(e.split("@")[-1], "unknown") for e in emails}
 
     monkeypatch.setattr(campaigns, "detect_email_providers", fake_detect)
+    async def fake_mx(emails):
+        return {e: "mx" for e in emails}
+    monkeypatch.setattr(campaigns, "detect_mx_presence", fake_mx)
     body = LeadImport(leads=[{"email": e} for e in (
         "a@acme.example", "b@beta.example", "c@gamma.example", "d@delta.example")])
     result = asyncio.run(campaigns.import_leads("c1", body, {"id": "u1"}))

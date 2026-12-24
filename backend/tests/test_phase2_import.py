@@ -12,6 +12,9 @@ def _no_provider_dns(monkeypatch):
     async def fake_detect(emails):
         return {e: "unknown" for e in emails}
     monkeypatch.setattr(campaigns, "detect_email_providers", fake_detect)
+    async def fake_mx(emails):
+        return {e: "mx" for e in emails}
+    monkeypatch.setattr(campaigns, "detect_mx_presence", fake_mx)
 from models.schemas import LeadImport
 
 
