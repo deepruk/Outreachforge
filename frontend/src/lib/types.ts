@@ -69,6 +69,7 @@ export interface SenderUpdate {
   from_name?: string;
   daily_limit?: number;
   status?: "active" | "paused";
+  guardrail_enabled?: boolean;
   signatures?: string[];
 }
 
@@ -103,6 +104,14 @@ export interface Sender {
   sent_total: number;
   reply_count: number;
   last_synced_at: string | null;
+  guardrail_enabled?: boolean;
+  guardrail_status?: string;
+  guardrail_reason?: string;
+  guardrail_rest_until?: string | null;
+  guardrail_bounce_rate_14d?: number;
+  guardrail_complaint_rate_14d?: number;
+  imap_auth_failures?: number;
+  imap_next_retry_at?: string | null;
   created_at: string;
 }
 
@@ -171,6 +180,19 @@ export interface Campaign {
   extra_jitter_minutes: number;
   followup_priority: number;
   provider_matching: ProviderMatching;
+  inbox_guardrail_enabled?: boolean;
+  guardrail_bounce_rate_pct?: number;
+  guardrail_complaint_rate_pct?: number;
+  guardrail_min_sent?: number;
+  guardrail_rest_days?: number;
+  domain_daily_cap?: number;
+  volume_variation_enabled?: boolean;
+  volume_variation_pct?: number;
+  friday_light_enabled?: boolean;
+  holiday_country?: "US" | "UK" | "IN" | "none";
+  skip_holidays?: boolean;
+  next_holiday?: string;
+  positive_draft_enabled?: boolean;
   created_at: string;
   launched_at: string | null;
   stats: StatTotals;
@@ -178,7 +200,7 @@ export interface Campaign {
 }
 
 export type CampaignUpdate = Partial<
-  Pick<Campaign, "name" | "steps" | "sender_ids" | "daily_limit" | "track_opens" | "track_clicks" | "stop_on_reply" | "include_unsubscribe" | "send_days" | "timezone" | "use_lead_timezone" | "gap_min_minutes" | "gap_max_minutes" | "random_start_minutes" | "send_start_hour" | "send_end_hour" | "plain_text_only" | "smart_subject" | "extra_jitter_minutes" | "followup_priority" | "provider_matching">
+  Pick<Campaign, "name" | "steps" | "sender_ids" | "daily_limit" | "track_opens" | "track_clicks" | "stop_on_reply" | "include_unsubscribe" | "send_days" | "timezone" | "use_lead_timezone" | "gap_min_minutes" | "gap_max_minutes" | "random_start_minutes" | "send_start_hour" | "send_end_hour" | "plain_text_only" | "smart_subject" | "extra_jitter_minutes" | "followup_priority" | "provider_matching" | "inbox_guardrail_enabled" | "guardrail_bounce_rate_pct" | "guardrail_complaint_rate_pct" | "guardrail_min_sent" | "guardrail_rest_days" | "domain_daily_cap" | "volume_variation_enabled" | "volume_variation_pct" | "friday_light_enabled" | "holiday_country" | "skip_holidays" | "positive_draft_enabled">
 >;
 
 // --- AI Rewrite --------------------------------------------------------
@@ -231,6 +253,8 @@ export interface LeadIn {
 }
 
 export interface Lead extends LeadIn {
+  email_status?: string;
+  email_risk_flags?: string[];
   email_provider?: EmailProvider;
   id: string;
   campaign_id: string;
@@ -257,6 +281,10 @@ export interface LeadImportResult {
   provider_microsoft?: number;
   provider_other?: number;
   provider_unknown?: number;
+  free_checked?: number;
+  free_risky?: number;
+  skipped_no_mx?: number;
+  timezone_inferred?: number;
 }
 
 export interface SeriesPoint {
@@ -320,6 +348,8 @@ export interface Thread {
   last_at: string;
   unread: boolean;
   label: ThreadLabel;
+  suggested_reply?: string;
+  suggested_reply_at?: string | null;
 }
 
 export interface ThreadMessage {
@@ -428,4 +458,12 @@ export interface ActivityData {
   inboxes: InboxSchedule[];
   upcoming: UpcomingSend[];
   sent_last_hour: number;
+}
+
+export interface SeedInbox { id: string; email: string; label: string; provider: EmailProvider; created_at: string; }
+export interface PlacementResult {
+  id: string; run_id: string; sender_id: string; sender_email: string; sender_domain: string;
+  sender_provider: string; seed_id: string; seed_email: string; seed_provider: string;
+  subject: string; result: "inbox" | "spam" | "missing" | "pending"; error: string;
+  sent_at: string; marked_at: string | null;
 }

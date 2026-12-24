@@ -251,6 +251,15 @@ export default function MasterInbox() {
               <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5 scroll-thin" data-testid="thread-messages">
                 {d.messages.map((m) => <Message key={m.id} m={m} />)}
               </div>
+              {d.thread.suggested_reply && (
+                <div className="border-t border-emerald-500/25 bg-emerald-500/[0.05] px-5 py-3" data-testid="suggested-reply-draft">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-xs font-semibold text-emerald-300">Suggested reply — review before sending</p>
+                    <Button type="button" size="xs" variant="outline" onClick={() => setReply(d.thread.suggested_reply ?? "")} data-testid="suggested-reply-use">Use draft</Button>
+                  </div>
+                  <p className="mt-1.5 whitespace-pre-wrap text-sm text-foreground/85">{d.thread.suggested_reply}</p>
+                </div>
+              )}
               <form
                 onSubmit={(e) => { e.preventDefault(); if (reply.trim()) send.mutate(); }}
                 className="sticky bottom-0 z-10 flex-none border-t border-border bg-panel p-4"

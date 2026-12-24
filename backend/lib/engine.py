@@ -10,6 +10,9 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from lib import mailer
+from lib.human_sending import (GuardrailConfig, evaluate_inbox_guardrail,
+    generate_positive_reply_draft, imap_auth_decision, infer_recipient_timezone,
+    is_holiday, ramp_back_limits, varied_daily_volume)
 from lib.provider import detect_email_providers, matching_mode, routing_bucket, sender_provider
 from lib.slack import send_hot_reply_notification
 from lib.db import db
@@ -53,6 +56,8 @@ class TickState:
 
     senders_by_id: dict = field(default_factory=dict)
     capacity: dict = field(default_factory=dict)
+    domain_capacity: dict = field(default_factory=dict)
+    guardrail_checked: set = field(default_factory=set)
     transient_failure_streak: int = 0
     circuit_open: bool = False
 
@@ -429,7 +434,26 @@ def zone(name: str | None) -> ZoneInfo | None:
 
 
 def lead_tz(c: dict, lead: dict) -> ZoneInfo:
-    return (zone(lead.get("timezone")) if c.get("use_lead_timezone") else None) or zone(c.get("timezone")) or ZoneInfo("UTC")
+    if c.get("use_lead_timezone"):
+        explicit = zone(lead.get("timezone"))
+        if explicit:
+            return explicit
+        inferred = infer_recipient_timezone(custom_fields=lead.get("custom") or {})
+        if inferred and zone(inferred.timezone):
+            return zone(inferred.timezone)
+    return zone(c.get("timezone")) or ZoneInfo("UTC")
+
+
+def holiday_country(c: dict) -> str:
+    country = str(c.get("holiday_country") or "").upper()
+    if country in ("US", "UK", "IN", "NONE"):
+        return country
+    tz = str(c.get("timezone") or "")
+    if tz in ("Europe/London",):
+        return "UK"
+    if tz in ("Asia/Kolkata", "Asia/Calcutta"):
+        return "IN"
+    return "US"
 
 
 def start_offset(sender_id: str, day: str, max_minutes: int) -> int:
@@ -451,6 +475,14 @@ def in_send_window(c: dict, lead: dict) -> bool:
     days = c.get("send_days")
     if days is not None and local.weekday() not in days:
         return False
+    if c.get("skip_holidays", True):
+        country = holiday_country(c)
+        if country != "NONE":
+            try:
+                if is_holiday(country, local.date()):
+                    return False
+            except ValueError:
+                pass
     return c.get("send_start_hour", 0) <= local.hour < c.get("send_end_hour", 24)
 
 
@@ -580,6 +612,100 @@ async def lead_has_bounced_message(user_id: str, email: str, lead_id: str) -> bo
     return bool(await db.bounce_events.find_one({"user_id": user_id, "matched_recipients": normalized}, {"_id": 1}))
 
 
+def _aware(dt):
+    from datetime import timezone as _tz
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=_tz.utc) if getattr(dt, "tzinfo", None) is None else dt
+
+
+async def evaluate_sender_guardrail(c: dict, sender: dict, tick: TickState) -> float:
+    """Return volume factor for this sender (0 while resting).
+
+    Rolling 14-day counts per inbox. Conservative thresholds from the
+    campaign settings; a rest is persisted on the sender so every
+    campaign honours it, then volume ramps back over 3 days.
+    """
+    if not c.get("inbox_guardrail_enabled", True) or sender.get("guardrail_enabled") is False:
+        return 1.0
+    n = now()
+    rest_until = _aware(sender.get("guardrail_rest_until"))
+    if rest_until and rest_until > n:
+        return 0.0
+    factor = 1.0
+    if rest_until and rest_until <= n:
+        ramp_start = _aware(sender.get("guardrail_ramp_started_at")) or rest_until
+        day_index = max(0, (n.date() - ramp_start.date()).days)
+        limits = ramp_back_limits(100)
+        if day_index < len(limits):
+            factor = limits[day_index] / 100.0
+            if sender.get("guardrail_status") != "ramping":
+                sender["guardrail_status"] = "ramping"
+                sender["guardrail_ramp_started_at"] = ramp_start
+                await db.senders.update_one({"id": sender["id"]}, {"$set": {
+                    "guardrail_status": "ramping", "guardrail_ramp_started_at": ramp_start}})
+        elif sender.get("guardrail_status") in ("resting", "ramping"):
+            sender.update(guardrail_status="ok", guardrail_reason="",
+                          guardrail_rest_until=None, guardrail_ramp_started_at=None)
+            await db.senders.update_one({"id": sender["id"]}, {"$set": {
+                "guardrail_status": "ok", "guardrail_reason": "",
+                "guardrail_rest_until": None, "guardrail_ramp_started_at": None}})
+    if sender["id"] in tick.guardrail_checked:
+        return factor
+    tick.guardrail_checked.add(sender["id"])
+    since = n - timedelta(days=14)
+    base = {"sender_id": sender["id"], "sent_at": {"$gte": since}}
+    sent = await db.messages.count_documents(base)
+    if sent < int(c.get("guardrail_min_sent", 50)):
+        return factor
+    bounced = await db.messages.count_documents({**base, "bounced": True})
+    unsubs = await db.messages.count_documents({**base, "unsubscribed": True})
+    removes = await db.threads.count_documents({
+        "sender_id": sender["id"], "label": "not_interested", "last_at": {"$gte": since}})
+    config = GuardrailConfig(
+        min_sent=int(c.get("guardrail_min_sent", 50)),
+        bounce_rate_threshold=float(c.get("guardrail_bounce_rate_pct", 5.0)) / 100.0,
+        complaint_rate_threshold=float(c.get("guardrail_complaint_rate_pct", 2.0)) / 100.0,
+        rest_days_bounce=int(c.get("guardrail_rest_days", 3)),
+        rest_days_complaint=int(c.get("guardrail_rest_days", 3)) + 2,
+        window_days=14)
+    decision = evaluate_inbox_guardrail(
+        sent, bounced, unsubscribes=unsubs, remove_requests=removes,
+        evaluated_on=n.date(), config=config)
+    sender["guardrail_bounce_rate_14d"] = round(decision.bounce_rate * 100, 1)
+    sender["guardrail_complaint_rate_14d"] = round(decision.complaint_rate * 100, 1)
+    if decision.should_rest:
+        reason = "; ".join(decision.reasons)
+        rest_until = n + timedelta(days=decision.rest_days)
+        sender.update(guardrail_status="resting", guardrail_reason=reason,
+                      guardrail_rest_until=rest_until, guardrail_ramp_started_at=None)
+        await db.senders.update_one({"id": sender["id"]}, {"$set": {
+            "guardrail_status": "resting", "guardrail_reason": reason,
+            "guardrail_rest_until": rest_until, "guardrail_ramp_started_at": None,
+            "guardrail_bounce_rate_14d": sender["guardrail_bounce_rate_14d"],
+            "guardrail_complaint_rate_14d": sender["guardrail_complaint_rate_14d"]}})
+        notifications = getattr(db, "notifications", None)
+        if notifications is not None:
+            await notifications.insert_one({
+                "id": new_id(), "user_id": sender.get("user_id", c["user_id"]),
+                "thread_id": "", "label": "inbox_guardrail", "contact_name": sender.get("email", ""),
+                "company": "", "campaign_name": c.get("name", ""),
+                "snippet": f"Inbox resting {decision.rest_days} days: {reason}",
+                "created_at": n, "read": False})
+        log.warning("inbox guardrail resting sender=%s reason=%s", sender.get("email"), reason)
+        return 0.0
+    await db.senders.update_one({"id": sender["id"]}, {"$set": {
+        "guardrail_bounce_rate_14d": sender["guardrail_bounce_rate_14d"],
+        "guardrail_complaint_rate_14d": sender["guardrail_complaint_rate_14d"]}})
+    if decision.action == "watch":
+        return min(factor, decision.volume_factor)
+    return factor
+
+
+def sender_domain(sender: dict) -> str:
+    return str(sender.get("email") or "").rsplit("@", 1)[-1].lower()
+
+
 async def prepare_campaign(c: dict, tick: TickState) -> CampaignRun | None:
     """Fetch one campaign's due queue and senders for this tick.
 
@@ -605,7 +731,28 @@ async def prepare_campaign(c: dict, tick: TickState) -> CampaignRun | None:
         if canonical is None:
             canonical = sender
             tick.senders_by_id[sender["id"]] = canonical
-            tick.capacity[sender["id"]] = effective_daily_limit(sender) - await sent_today(sender["id"])
+            base_limit = effective_daily_limit(sender)
+            if c.get("volume_variation_enabled"):
+                base_limit = varied_daily_volume(
+                    base_limit, sender["id"], n.date(),
+                    band=max(0, min(80, int(c.get("volume_variation_pct", 30)))) / 100.0,
+                    friday_factor=0.8 if c.get("friday_light_enabled", True) else 1.0)
+            factor = await evaluate_sender_guardrail(c, canonical, tick)
+            limit = int(base_limit * factor) if factor < 1 else base_limit
+            tick.capacity[sender["id"]] = limit - await sent_today(sender["id"])
+            # Domain cap: remaining sends today across every inbox on the
+            # domain (workspace-wide), shared across campaigns in the tick.
+            domain = sender_domain(sender)
+            cap = int(c.get("domain_daily_cap") or 0)
+            if cap > 0 and domain not in tick.domain_capacity:
+                peers = await db.senders.find(
+                    {"user_id": c["user_id"]}, {"_id": 0, "id": 1, "email": 1}).to_list(500)
+                peer_ids = [x["id"] for x in peers if sender_domain(x) == domain]
+                used = await db.messages.count_documents(
+                    {"sender_id": {"$in": peer_ids}, "sent_at": {"$gte": start_of_today()}})
+                tick.domain_capacity[domain] = cap - used
+            elif cap > 0 and domain in tick.domain_capacity:
+                tick.domain_capacity[domain] = min(tick.domain_capacity[domain], cap)
         senders.append(canonical)
     due_filter = {
         "campaign_id": c["id"],
@@ -681,7 +828,9 @@ async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: i
             continue
         if not in_send_window(c, lead):
             continue
-        avail = [s for s in senders if s.get("status") in ("active", "demo") and capacity.get(s["id"], 0) > 0 and sender_ready(s) and sender_started(c, s, lead)]
+        avail = [s for s in senders if s.get("status") in ("active", "demo") and capacity.get(s["id"], 0) > 0
+                 and tick.domain_capacity.get(sender_domain(s), 1) > 0
+                 and sender_ready(s) and sender_started(c, s, lead)]
         if not avail:
             # This lead cannot send right now, but do not block other due leads
             # that may have a sender with available capacity.
@@ -849,6 +998,8 @@ async def process_campaign_slice(run: CampaignRun, tick: TickState, max_sends: i
             "last_clicked_at": None, "replied_at": None, "bounced": False,
         })
         capacity[sender["id"]] -= 1
+        if sender_domain(sender) in tick.domain_capacity:
+            tick.domain_capacity[sender_domain(sender)] -= 1
         run.sent_now += 1
         sent_in_slice += 1
         tick.record_success()
@@ -987,6 +1138,18 @@ async def record_reply(user_id: str, lead: dict, sender_id: str, subject: str, b
             "unread": True, "label": label or "none",
         })
         contact_name = f"{lead.get('first_name', '')} {lead.get('last_name', '')}".strip() or lead["email"]
+    if label in HOT_LABELS:
+        campaign_doc = await db.campaigns.find_one(
+            {"id": lead["campaign_id"], "user_id": user_id}, {"_id": 0}) or {}
+        if campaign_doc.get("positive_draft_enabled", True):
+            sender_doc = await db.senders.find_one({"id": sender_id}, {"_id": 0, "from_name": 1, "email": 1}) or {}
+            draft = generate_positive_reply_draft(
+                recipient_name=contact_name,
+                sender_name=sender_doc.get("from_name") or "Deepanshu",
+                topic=f"how we can help {lead.get('company')}" if lead.get("company") else None,
+                original_subject=subject)
+            await db.threads.update_one({"id": tid}, {"$set": {
+                "suggested_reply": draft.body, "suggested_reply_at": at}})
     await db.thread_messages.insert_one({
         "id": new_id(), "user_id": user_id, "thread_id": tid, "direction": "in", "from_email": from_email,
         "to_email": to_email, "subject": subject, "body": body, "at": at, "message_id": message_id, "kind": "reply",
@@ -1042,7 +1205,8 @@ async def _sync_sender_unlocked(sender: dict) -> int:
     # A completed check is a successful sync even when no new mail arrived:
     # always stamp last_synced_at and clear any stale error, otherwise quiet
     # inboxes look hours stale in Sender Accounts while sync is healthy.
-    fields = {"last_synced_at": now(), "last_error": ""}
+    fields = {"last_synced_at": now(), "last_error": "",
+              "imap_auth_failures": 0, "imap_next_retry_at": None}
     if sender.get("status") == "error":
         fields["status"] = "active"  # recovered (e.g. re-authorized Google)
     await db.senders.update_one({"id": sender["id"]}, {"$set": fields})
@@ -1214,9 +1378,13 @@ async def _sync_sender_safely(sender: dict, user_id: str | None = None) -> tuple
         )
         if auth_failed:
             safe_message = "Google authorization expired or was revoked. Reconnect this Google account."
+            failures = int(sender.get("imap_auth_failures") or 0) + 1
+            decision = imap_auth_decision(failures, last_failure_at=now())
             await db.senders.update_one(
                 {"id": sender["id"], "user_id": owner_id},
-                {"$set": {"status": "error", "last_error": safe_message}},
+                {"$set": {"status": "error", "last_error": safe_message,
+                          "imap_auth_failures": failures,
+                          "imap_next_retry_at": decision.retry_at}},
             )
             return 0, safe_message
         # Never leak raw provider/IMAP errors into the UI; log detail server-side.
@@ -1230,9 +1398,17 @@ async def _sync_sender_safely(sender: dict, user_id: str | None = None) -> tuple
             safe = "Inbox sync failed; will retry automatically."
         # Record the failure but keep last_synced_at: it means "last
         # successful check", so a failing inbox honestly ages in the UI.
+        fields = {"last_error": safe}
+        if any(w in lowered for w in ("login", "auth", "credential", "password")):
+            failures = int(sender.get("imap_auth_failures") or 0) + 1
+            decision = imap_auth_decision(failures, last_failure_at=now())
+            fields["imap_auth_failures"] = failures
+            fields["imap_next_retry_at"] = decision.retry_at
+            if decision.should_mark_error:
+                fields["status"] = "error"
         await db.senders.update_one(
             {"id": sender["id"], "user_id": owner_id},
-            {"$set": {"last_error": safe}},
+            {"$set": fields},
         )
         return 0, safe
 
@@ -1272,8 +1448,13 @@ async def sync_user(user_id: str) -> tuple[int, list[str]]:
 async def sync_tick() -> None:
     senders = await db.senders.find(
         {"$or": [{"imap_host": {"$ne": ""}}, {"auth_type": "google_oauth"}],
-         "status": "active", "user_id": {"$exists": True, "$ne": ""}}, {"_id": 0}
+         "status": {"$in": ["active", "error"]},
+         "user_id": {"$exists": True, "$ne": ""}}, {"_id": 0}
     ).to_list(500)
+    # Respect IMAP auth backoff: a failing inbox is retried on its
+    # exponential schedule, not every 2-minute cycle.
+    senders = [s for s in senders
+               if not _aware(s.get("imap_next_retry_at")) or _aware(s.get("imap_next_retry_at")) <= now()]
     total, errors, synced, failed = await _sync_sender_batch(senders, concurrency=8)
     # Per-user breakdown: the UI counts one workspace's inboxes, this tick
     # counts every workspace's — the source of the old 42-vs-48 confusion.

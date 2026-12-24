@@ -6,6 +6,7 @@ from lib import mailer
 from lib.auth import current_user
 from lib.db import db
 from lib.engine import base_url, deliver, sync_user
+from lib.human_sending import generate_positive_reply_draft
 from lib.util import new_id, now
 from models.schemas import (
     ComposeEmailIn, InboxCounts, ReplyIn, SyncResult, ThreadDetail, ThreadMessage, ThreadOut, ThreadUpdate,
@@ -100,6 +101,20 @@ async def get_thread(tid: str, user: dict = Depends(current_user)):
 async def update_thread(tid: str, body: ThreadUpdate, user: dict = Depends(current_user)):
     await _get(user, tid)
     upd = body.model_dump(exclude_none=True)
+    thread = await _get(user, tid)
+    if upd.get("label") in ("interested", "meeting_booked") and not thread.get("suggested_reply"):
+        campaign = await db.campaigns.find_one(
+            {"id": thread.get("campaign_id"), "user_id": user["id"]}, {"_id": 0}) or {}
+        if campaign.get("positive_draft_enabled", True):
+            sender = await db.senders.find_one(
+                {"id": thread.get("sender_id")}, {"_id": 0, "from_name": 1}) or {}
+            draft = generate_positive_reply_draft(
+                recipient_name=thread.get("contact_name"),
+                sender_name=sender.get("from_name") or "Deepanshu",
+                topic=f"how we can help {thread['company']}" if thread.get("company") else None,
+                original_subject=thread.get("subject"))
+            upd["suggested_reply"] = draft.body
+            upd["suggested_reply_at"] = now()
     if upd:
         await db.threads.update_one({"id": tid}, {"$set": upd})
     return (await _enrich([await _get(user, tid)]))[0]

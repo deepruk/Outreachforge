@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, CheckCircle2, Copy, FileUp, Heart, Loader2, MoreHorizontal, Pause, Play, Plug, Plus, Server, SlidersHorizontal, Trash2, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api";
-import type { ConnectionTest, DnsAuthDomain, Sender, SenderIn, SenderUpdate, User, WorkspaceUpdate } from "@/lib/types";
+import type { ConnectionTest, DnsAuthDomain, PlacementResult, SeedInbox, Sender, SenderIn, SenderUpdate, User, WorkspaceUpdate } from "@/lib/types";
 import { SENDER_STATUS, errMsg, fmt, timeAgo } from "@/lib/format";
 import AppShell, { PageHeader } from "@/components/AppShell";
 import { EmptyState, Pill, RateBar, StatCard } from "@/components/ui-kit";
@@ -429,6 +429,102 @@ function AddSenderDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
   );
 }
 
+
+function PlacementPanel({ senders }: { senders: Sender[] }) {
+  const qc = useQueryClient();
+  const [seedEmail, setSeedEmail] = useState("");
+  const [seedLabel, setSeedLabel] = useState("");
+  const [senderId, setSenderId] = useState("");
+  const seeds = useQuery({ queryKey: ["placement-seeds"], queryFn: () => apiGet<SeedInbox[]>("/placement/seeds") });
+  const results = useQuery({
+    queryKey: ["placement-results"],
+    queryFn: () => apiGet<{ results: PlacementResult[]; summary: Record<string, Record<string, number>> }>("/placement/results"),
+  });
+  const inv = () => { qc.invalidateQueries({ queryKey: ["placement-seeds"] }); qc.invalidateQueries({ queryKey: ["placement-results"] }); };
+  const addSeed = useMutation({
+    mutationFn: () => apiPost<SeedInbox>("/placement/seeds", { email: seedEmail.trim(), label: seedLabel.trim() }),
+    onSuccess: () => { setSeedEmail(""); setSeedLabel(""); inv(); toast.success("Seed inbox added"); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+  const delSeed = useMutation({
+    mutationFn: (id: string) => apiDelete(`/placement/seeds/${id}`),
+    onSuccess: () => { inv(); toast.success("Seed removed"); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+  const run = useMutation({
+    mutationFn: () => apiPost<{ run_id: string; results: PlacementResult[] }>("/placement/run", { sender_id: senderId }),
+    onSuccess: (r) => { inv(); toast.success(`Placement test sent to ${r.results.length} seed inbox(es) — mark where each landed`); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+  const mark = useMutation({
+    mutationFn: ({ id, result }: { id: string; result: PlacementResult["result"] }) => apiPatch(`/placement/results/${id}`, { result }),
+    onSuccess: () => inv(),
+    onError: (e) => toast.error(errMsg(e)),
+  });
+  const activeSenders = senders.filter((x) => x.status === "active");
+  return (
+    <div className="mb-6 rounded-xl border border-border bg-panel p-4" data-testid="placement-panel">
+      <p className="text-sm font-semibold">Placement seed test</p>
+      <p className="mt-1 text-xs text-muted-foreground">Add seed inboxes you own, send one plain-text test from a sender, then mark where it landed. Results are never guessed — unmarked tests stay pending.</p>
+      <div className="mt-3 flex flex-wrap items-end gap-2">
+        <div className="space-y-1"><Label>Seed email</Label><Input type="email" value={seedEmail} onChange={(e) => setSeedEmail(e.target.value)} placeholder="you@gmail.com" data-testid="placement-seed-email" /></div>
+        <div className="space-y-1"><Label>Label</Label><Input value={seedLabel} onChange={(e) => setSeedLabel(e.target.value)} placeholder="Personal Gmail" data-testid="placement-seed-label" /></div>
+        <Button variant="outline" onClick={() => addSeed.mutate()} disabled={!seedEmail.trim() || addSeed.isPending} data-testid="placement-add-seed">Add seed</Button>
+        <div className="space-y-1"><Label>Send from</Label>
+          <Select value={senderId} onValueChange={setSenderId}>
+            <SelectTrigger className="w-64" data-testid="placement-sender-select"><SelectValue placeholder="Choose sender inbox">{(v) => activeSenders.find((x) => x.id === v)?.email}</SelectValue></SelectTrigger>
+            <SelectContent>{activeSenders.map((x) => <SelectItem key={x.id} value={x.id}>{x.email}</SelectItem>)}</SelectContent>
+          </Select>
+        </div>
+        <Button onClick={() => run.mutate()} disabled={!senderId || !(seeds.data?.length) || run.isPending} data-testid="placement-run">
+          {run.isPending && <Loader2 className="size-4 animate-spin" />}Run placement test
+        </Button>
+      </div>
+      {(seeds.data?.length ?? 0) > 0 && (
+        <div className="mt-3 flex flex-wrap gap-1.5" data-testid="placement-seed-list">
+          {seeds.data!.map((seed) => (
+            <span key={seed.id} className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-xs">
+              <span className="font-mono">{seed.email}</span>
+              <Pill cls="border-border bg-muted text-muted-foreground">{seed.provider}</Pill>
+              {seed.label && <span className="text-muted-foreground">{seed.label}</span>}
+              <button type="button" aria-label={`Remove seed ${seed.email}`} onClick={() => delSeed.mutate(seed.id)} data-testid={`placement-delete-seed-${seed.id}`}><Trash2 className="size-3.5 text-muted-foreground" /></button>
+            </span>
+          ))}
+        </div>
+      )}
+      {(results.data?.results?.length ?? 0) > 0 && (
+        <div className="mt-4 space-y-2" data-testid="placement-results">
+          {Object.entries(results.data!.summary).map(([k, v]) => (
+            <p key={k} className="font-mono text-[11px] text-muted-foreground">{k}: {v.inbox ?? 0} inbox · {v.spam ?? 0} spam · {v.missing ?? 0} missing · {v.pending ?? 0} pending</p>
+          ))}
+          <div className="overflow-x-auto scroll-thin">
+            <table className="w-full text-xs">
+              <thead className="text-left text-muted-foreground"><tr><th className="py-1.5 pr-3 font-medium">Sender domain</th><th className="py-1.5 pr-3 font-medium">Seed</th><th className="py-1.5 pr-3 font-medium">Sent</th><th className="py-1.5 font-medium">Landed in</th></tr></thead>
+              <tbody>
+                {results.data!.results.slice(0, 20).map((r) => (
+                  <tr key={r.id} className="border-t border-border/60" data-testid={`placement-result-${r.id}`}>
+                    <td className="py-1.5 pr-3 font-mono">{r.sender_domain}</td>
+                    <td className="py-1.5 pr-3 font-mono">{r.seed_email} <span className="text-muted-foreground">({r.seed_provider})</span>{r.error && <span className="block text-red-300">{r.error}</span>}</td>
+                    <td className="py-1.5 pr-3 text-muted-foreground">{timeAgo(r.sent_at)}</td>
+                    <td className="py-1.5">
+                      <div className="flex gap-1">
+                        {(["inbox", "spam", "missing", "pending"] as const).map((v) => (
+                          <button key={v} type="button" onClick={() => mark.mutate({ id: r.id, result: v })} data-testid={`placement-mark-${r.id}-${v}`}
+                            className={`rounded-md border px-2 py-0.5 capitalize ${r.result === v ? "border-cyan-500/50 bg-cyan-500/10 text-cyan" : "border-input text-muted-foreground hover:text-foreground"}`}>{v}</button>
+                        ))}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function SenderAccounts() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
@@ -463,8 +559,13 @@ export default function SenderAccounts() {
     setParams(next, { replace: true });
   }, [params, setParams, qc]);
   const patch = useMutation({
-    mutationFn: ({ id, body }: { id: string; body: Partial<Pick<Sender, "status" | "daily_limit">> }) => apiPatch<Sender>(`/senders/${id}`, body),
+    mutationFn: ({ id, body }: { id: string; body: Partial<Pick<Sender, "status" | "daily_limit" | "guardrail_enabled">> }) => apiPatch<Sender>(`/senders/${id}`, body),
     onSuccess: () => { inv(); toast.success("Sender updated"); },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+  const resumeGuardrail = useMutation({
+    mutationFn: (id: string) => apiPost<Sender>(`/senders/${id}/guardrail/resume`),
+    onSuccess: () => { inv(); toast.success("Inbox resumed from guardrail rest"); },
     onError: (e) => toast.error(errMsg(e)),
   });
   const del = useMutation({
@@ -507,6 +608,7 @@ export default function SenderAccounts() {
       </div>
 
       <WorkspaceSignatureCard />
+      <PlacementPanel senders={list} />
 
       {(dnsAuth.data?.domains?.length ?? 0) > 0 && (
         <div className="mb-6 rounded-xl border border-border bg-panel p-4" data-testid="dns-auth-panel">
@@ -594,11 +696,17 @@ export default function SenderAccounts() {
                         )}
                       </td>
                       <td className="px-3 py-3">
-                        <Pill cls={SENDER_STATUS[s.status].cls} testId={`sender-status-${s.id}`}>{SENDER_STATUS[s.status].label}</Pill>
+                        <div className="flex flex-wrap gap-1">
+                          <Pill cls={SENDER_STATUS[s.status].cls} testId={`sender-status-${s.id}`}>{SENDER_STATUS[s.status].label}</Pill>
+                          {s.guardrail_status === "resting" && <Pill cls="border-amber-500/30 bg-amber-500/10 text-amber-300" testId={`sender-guardrail-${s.id}`}>Resting{s.guardrail_rest_until ? ` until ${new Date(s.guardrail_rest_until).toLocaleDateString()}` : ""}</Pill>}
+                          {s.guardrail_status === "ramping" && <Pill cls="border-sky-500/30 bg-sky-500/10 text-sky-300" testId={`sender-guardrail-${s.id}`}>Ramping back</Pill>}
+                          {s.guardrail_enabled === false && <Pill cls="border-border bg-muted text-muted-foreground" testId={`sender-guardrail-off-${s.id}`}>Guardrail off</Pill>}
+                        </div>
+                        {s.guardrail_reason && s.guardrail_status !== "ok" && <p className="mt-1 max-w-[220px] text-[11px] text-amber-300" data-testid={`sender-guardrail-reason-${s.id}`}>{s.guardrail_reason}</p>}
                         {s.last_error && <p className="mt-1 max-w-[180px] truncate text-[11px] text-red-300" data-testid={`sender-error-${s.id}`}>{s.last_error}</p>}
                       </td>
                       <td className="px-3 py-3 font-mono text-xs text-emerald-300">{fmt(s.reply_count)}</td>
-                      <td className="px-3 py-3 font-mono text-xs text-foreground/75">{s.imap_host ? timeAgo(s.last_synced_at) : <span className="text-muted-foreground/60">off</span>}</td>
+                      <td className="px-3 py-3 font-mono text-xs text-foreground/75">{s.imap_host ? timeAgo(s.last_synced_at) : <span className="text-muted-foreground/60">off</span>}{(s.imap_auth_failures ?? 0) > 0 && <span className="block text-[10px] text-amber-300" data-testid={`sender-imap-backoff-${s.id}`}>{s.imap_auth_failures} auth failures{s.imap_next_retry_at ? ` · retry ${new Date(s.imap_next_retry_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}</span>}</td>
                       <td className="px-3 py-3 text-right">
                         <DropdownMenu>
                           <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" data-testid={`sender-menu-${s.id}`} />}>
@@ -620,6 +728,12 @@ export default function SenderAccounts() {
                             ) : (
                               <DropdownMenuItem onClick={() => patch.mutate({ id: s.id, body: { status: "paused" } })} data-testid={`sender-pause-${s.id}`}><Pause className="size-4" />Pause sending</DropdownMenuItem>
                             ))}
+                            {(s.guardrail_status === "resting" || s.guardrail_status === "ramping") && (
+                              <DropdownMenuItem onClick={() => resumeGuardrail.mutate(s.id)} data-testid={`sender-guardrail-resume-${s.id}`}><Play className="size-4" />Resume from rest now</DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem onClick={() => patch.mutate({ id: s.id, body: { guardrail_enabled: s.guardrail_enabled === false } })} data-testid={`sender-guardrail-toggle-${s.id}`}>
+                              <Activity className="size-4" />{s.guardrail_enabled === false ? "Turn guardrail on" : "Turn guardrail off"}
+                            </DropdownMenuItem>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem variant="destructive" onClick={() => del.mutate(s.id)} data-testid={`sender-delete-${s.id}`}><Trash2 className="size-4" />Remove</DropdownMenuItem>
                           </DropdownMenuContent>

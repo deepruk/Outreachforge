@@ -45,6 +45,8 @@ INDEXES: dict[str, list[IndexModel]] = {
     "linkedin_campaigns": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created"), IndexModel([("user_id", ASCENDING), ("status", ASCENDING)], name="user_status")],
     "linkedin_enrollments": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("user_id", ASCENDING), ("campaign_id", ASCENDING), ("crm_lead_id", ASCENDING)], name="campaign_lead", unique=True)],
     "linkedin_tasks": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("user_id", ASCENDING), ("status", ASCENDING), ("due_at", ASCENDING)], name="user_status_due"), IndexModel([("user_id", ASCENDING), ("enrollment_id", ASCENDING)], name="user_enrollment")],
+    "seed_inboxes": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("user_id", ASCENDING), ("email", ASCENDING)], name="user_email", unique=True)],
+    "placement_results": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("user_id", ASCENDING), ("sent_at", DESCENDING)], name="user_sent")],
     "linkedin_activities": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created")],
 }
 

@@ -10,7 +10,8 @@ from lib import mailer
 from lib.auth import current_user
 from lib.db import db
 from lib.engine import decide_winner, in_send_window, zone
-from lib.provider import detect_email_providers
+from lib.human_sending import classify_email, infer_recipient_timezone, next_holiday
+from lib.provider import detect_email_providers, detect_mx_presence
 from lib.ramp import effective_daily_limit
 from lib.verification import verify_emails
 from lib.util import start_of_today
@@ -41,6 +42,16 @@ DEFAULT_STEPS = [
 def _out(c: dict, t: dict) -> CampaignOut:
     t = dict(t)
     progress = t.pop("_progress", 0)
+    country = str(c.get("holiday_country") or "US").upper()
+    nxt = ""
+    if country in ("US", "UK", "IN"):
+        try:
+            holiday = next_holiday(country, now().date())
+            if holiday:
+                nxt = f"{holiday.name} · {holiday.day.isoformat()}"
+        except ValueError:
+            nxt = ""
+    c = {**c, "next_holiday": nxt}
     # Click tracking is removed; never report a stored True back to the UI.
     c = {**c, "track_clicks": False,
          "steps": [{**s, "track_clicks": None} for s in c.get("steps") or []]}
@@ -70,12 +81,18 @@ async def create_campaign(body: CampaignCreate, user: dict = Depends(current_use
         "steps": [{**s, "id": new_id()} for s in DEFAULT_STEPS],
         "sender_ids": [s["id"] for s in senders], "daily_limit": 100, "track_opens": False,
         "track_clicks": False, "stop_on_reply": True, "include_unsubscribe": True, "custom_fields": [],
-        "send_days": [0, 1, 2, 3, 4], "timezone": "UTC", "use_lead_timezone": False,
+        "send_days": [0, 1, 2, 3, 4], "timezone": "UTC", "use_lead_timezone": True,
         "gap_min_minutes": 10, "gap_max_minutes": 15, "random_start_minutes": 30, "send_start_hour": 0, "send_end_hour": 24,
         "plain_text_only": True, "smart_subject": False, "extra_jitter_minutes": 0, "followup_priority": 50,
         # New campaigns prefer same-provider inboxes; existing campaigns
         # without the field stay "off" until the user enables matching.
         "provider_matching": "prefer",
+        "inbox_guardrail_enabled": True, "guardrail_bounce_rate_pct": 5.0,
+        "guardrail_complaint_rate_pct": 2.0, "guardrail_min_sent": 50,
+        "guardrail_rest_days": 3, "domain_daily_cap": 60,
+        "volume_variation_enabled": True, "volume_variation_pct": 30,
+        "friday_light_enabled": True, "holiday_country": "US",
+        "skip_holidays": True, "positive_draft_enabled": True,
         "created_at": now(), "launched_at": None,
     }
     await db.campaigns.insert_one(c)
@@ -511,7 +528,8 @@ async def import_leads(cid: str, body: LeadImport, user: dict = Depends(current_
         "user_id": user["id"], "email": {"$in": emails},
         "status": {"$in": ["replied", "bounced", "unsubscribed"]}}))
     counts = {"skipped_duplicates": 0, "skipped_cross_campaign": 0,
-              "skipped_suppressed": 0, "skipped_invalid": 0, "verified": 0, "risky": 0}
+              "skipped_suppressed": 0, "skipped_invalid": 0, "verified": 0, "risky": 0,
+              "free_checked": 0, "free_risky": 0, "skipped_no_mx": 0, "timezone_inferred": 0}
     candidates = []
     seen: set[str] = set()
     for l in body.leads:
@@ -532,6 +550,9 @@ async def import_leads(cid: str, body: LeadImport, user: dict = Depends(current_
     if body.verify_emails and candidates:
         verification = await verify_emails(user["id"], [e for _, e in candidates], body.verification_provider)
         verification_unavailable = verification is None
+    mx_presence: dict[str, str] = {}
+    if body.free_checks and candidates:
+        mx_presence = await detect_mx_presence([e for _, e in candidates])
     fields: set[str] = set()
     docs = []
     for l, email in candidates:
@@ -546,12 +567,48 @@ async def import_leads(cid: str, body: LeadImport, user: dict = Depends(current_
         custom = {re.sub(r"[^a-z0-9_]+", "_", k.strip().lower()).strip("_"): str(v).strip() for k, v in l.custom.items()}
         custom = {k: v for k, v in custom.items() if k and k not in RESERVED}
         fields.update(custom)
+        # Free checks (default on): syntax/disposable/role/free-provider/MX.
+        # Risky leads are flagged, not silently dropped; only invalid
+        # syntax, disposable (when skip_invalid) and definitive no-MX skip.
+        risk_flags: list[str] = []
+        if body.free_checks:
+            counts["free_checked"] += 1
+            cls = classify_email(email)
+            if not cls.is_valid_format:
+                counts["skipped_invalid"] += 1
+                continue
+            if cls.is_disposable:
+                risk_flags.append("disposable")
+                if body.skip_invalid:
+                    counts["skipped_invalid"] += 1
+                    continue
+            if cls.is_role_based:
+                risk_flags.append("role")
+            if cls.is_free_provider:
+                risk_flags.append("free_provider")
+            mx = mx_presence.get(email, "unknown")
+            if mx == "no_mx":
+                counts["skipped_no_mx"] += 1
+                continue
+            if mx == "unknown":
+                risk_flags.append("mx_unknown")
+            if risk_flags:
+                counts["free_risky"] += 1
+                if not email_status:
+                    email_status = "risky"
+        lead_tz = l.timezone.strip() if zone(l.timezone.strip()) else ""
+        if not lead_tz:
+            inferred = infer_recipient_timezone(custom_fields={**l.custom, **custom})
+            if inferred and zone(inferred.timezone):
+                lead_tz = inferred.timezone
+                counts["timezone_inferred"] += 1
         docs.append({
             "id": new_id(), "user_id": user["id"], "campaign_id": cid, "email": email,
             "first_name": l.first_name.strip(), "last_name": l.last_name.strip(),
             "company": l.company.strip(), "title": l.title.strip(), "custom": custom,
-            "timezone": l.timezone.strip() if zone(l.timezone.strip()) else "",
+            "timezone": lead_tz,
             "status": "pending", "email_status": email_status,
+            "email_risk_flags": risk_flags,
             "current_step": 0, "sender_id": None,
             "next_send_at": now() if c["status"] == "active" else None,
             "last_sent_at": None, "created_at": now(),
@@ -572,7 +629,7 @@ async def import_leads(cid: str, body: LeadImport, user: dict = Depends(current_
         if c["status"] == "completed":
             await db.campaigns.update_one({"id": cid}, {"$set": {"status": "paused"}})
     skipped = sum(counts[k] for k in ("skipped_duplicates", "skipped_cross_campaign",
-                                      "skipped_suppressed", "skipped_invalid"))
+                                      "skipped_suppressed", "skipped_invalid", "skipped_no_mx"))
     return LeadImportResult(added=len(docs), skipped=skipped,
                             verification_unavailable=verification_unavailable,
                             **counts, **provider_counts)
