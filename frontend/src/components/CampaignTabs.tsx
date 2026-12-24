@@ -131,6 +131,7 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
   };
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
   const [verifyOnImport, setVerifyOnImport] = useState(false);
+  const [freeChecks, setFreeChecks] = useState(true);
   const imp = useMutation({
     mutationFn: async (list: LeadIn[]) => {
       const batchSize = 1000;
@@ -139,26 +140,32 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
       let suppressed = 0;
       let crossCampaign = 0;
       let invalid = 0;
+      let freeRisky = 0;
+      let noMx = 0;
+      let tzInferred = 0;
       const providers = { google: 0, microsoft: 0, other: 0, unknown: 0 };
       setImportProgress({ done: 0, total: list.length });
       for (let offset = 0; offset < list.length; offset += batchSize) {
         const batch = list.slice(offset, offset + batchSize);
-        const result = await apiPost<LeadImportResult>(`/campaigns/${campaign.id}/leads`, { leads: batch, verify_emails: verifyOnImport });
+        const result = await apiPost<LeadImportResult>(`/campaigns/${campaign.id}/leads`, { leads: batch, verify_emails: verifyOnImport, free_checks: freeChecks });
         added += result.added;
         skipped += result.skipped;
         suppressed += result.skipped_suppressed ?? 0;
         crossCampaign += result.skipped_cross_campaign ?? 0;
         invalid += result.skipped_invalid ?? 0;
+        freeRisky += result.free_risky ?? 0;
+        noMx += result.skipped_no_mx ?? 0;
+        tzInferred += result.timezone_inferred ?? 0;
         providers.google += result.provider_google ?? 0;
         providers.microsoft += result.provider_microsoft ?? 0;
         providers.other += result.provider_other ?? 0;
         providers.unknown += result.provider_unknown ?? 0;
         setImportProgress({ done: Math.min(offset + batch.length, list.length), total: list.length });
       }
-      return { added, skipped, suppressed, crossCampaign, invalid, providers };
+      return { added, skipped, suppressed, crossCampaign, invalid, providers, freeRisky, noMx, tzInferred };
     },
     onSuccess: (r) => {
-      toast.success(`${r.added} leads added (${r.providers.google} Google, ${r.providers.microsoft} Microsoft, ${r.providers.other} other${r.providers.unknown ? `, ${r.providers.unknown} unknown` : ""})${r.skipped ? `, ${r.skipped} skipped (${r.crossCampaign} in other campaigns, ${r.suppressed} suppressed, ${r.invalid} invalid)` : ""}`);
+      toast.success(`${r.added} leads added (${r.providers.google} Google, ${r.providers.microsoft} Microsoft, ${r.providers.other} other${r.providers.unknown ? `, ${r.providers.unknown} unknown` : ""})${r.freeRisky ? `, ${r.freeRisky} flagged risky by free checks` : ""}${r.tzInferred ? `, ${r.tzInferred} timezones inferred` : ""}${r.skipped ? `, ${r.skipped} skipped (${r.crossCampaign} in other campaigns, ${r.suppressed} suppressed, ${r.invalid} invalid, ${r.noMx} no MX)` : ""}`);
       setPreview(null);
       setManual(false);
       setOne({ email: "", first_name: "", last_name: "", company: "", title: "", timezone: "", custom: {} });
@@ -221,10 +228,16 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
           <p className="text-sm text-muted-foreground">Drag a file here. Columns: <span className="font-mono text-xs text-foreground/75">email, first_name, last_name, company, title</span> — any extra column becomes a <span className="font-mono text-xs text-cyan">{"{{variable}}"}</span></p>
         </div>
         <input ref={fileRef} type="file" accept=".csv,text/csv,.txt" className="hidden" onChange={onFile} data-testid="csv-file-input" />
-        <label className="flex items-center gap-2 text-xs text-muted-foreground">
-          <input type="checkbox" checked={verifyOnImport} onChange={(e) => setVerifyOnImport(e.target.checked)} data-testid="verify-on-import" />
-          Verify emails on import (needs NeverBounce/ZeroBounce key)
-        </label>
+        <div className="space-y-1">
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <input type="checkbox" checked={freeChecks} onChange={(e) => setFreeChecks(e.target.checked)} data-testid="free-checks-on-import" />
+            Free checks on import (MX, disposable, role, free provider)
+          </label>
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <input type="checkbox" checked={verifyOnImport} onChange={(e) => setVerifyOnImport(e.target.checked)} data-testid="verify-on-import" />
+            Paid verification (needs NeverBounce/ZeroBounce key)
+          </label>
+        </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => setManual(true)} data-testid="add-lead-manual-button"><UserPlus className="size-4" />Add one</Button>
           <Button onClick={() => fileRef.current?.click()} data-testid="csv-upload-button"><Upload className="size-4" />Upload CSV</Button>
@@ -329,7 +342,7 @@ export function LeadsTab({ campaign }: { campaign: Campaign }) {
                       </p>
                     )}
                   </td>
-                  <td className="px-3 py-2.5"><Pill cls={PROVIDER_LABEL[l.email_provider ?? "unknown"].cls}>{PROVIDER_LABEL[l.email_provider ?? "unknown"].label}</Pill></td>
+                  <td className="px-3 py-2.5"><div className="flex flex-wrap gap-1"><Pill cls={PROVIDER_LABEL[l.email_provider ?? "unknown"].cls}>{PROVIDER_LABEL[l.email_provider ?? "unknown"].label}</Pill>{(l.email_risk_flags ?? []).map((f) => <Pill key={f} cls="border-amber-500/30 bg-amber-500/10 text-amber-300">{f.replace("_", " ")}</Pill>)}</div></td>
                   <td className="px-3 py-2.5"><Pill cls={LEAD_STATUS[l.status].cls}>{LEAD_STATUS[l.status].label}</Pill></td>
                   <td className="px-3 py-2.5 font-mono text-xs text-muted-foreground">{Math.min(l.current_step, campaign.steps.length)}/{campaign.steps.length}</td>
                   <td className="px-3 py-2.5">
@@ -1377,6 +1390,18 @@ export function SettingsTab({ campaign }: { campaign: Campaign }) {
     extra_jitter_minutes: campaign.extra_jitter_minutes,
     followup_priority: campaign.followup_priority,
     provider_matching: campaign.provider_matching ?? "off",
+    inbox_guardrail_enabled: campaign.inbox_guardrail_enabled ?? true,
+    guardrail_bounce_rate_pct: campaign.guardrail_bounce_rate_pct ?? 5,
+    guardrail_complaint_rate_pct: campaign.guardrail_complaint_rate_pct ?? 2,
+    guardrail_min_sent: campaign.guardrail_min_sent ?? 50,
+    guardrail_rest_days: campaign.guardrail_rest_days ?? 3,
+    domain_daily_cap: campaign.domain_daily_cap ?? 0,
+    volume_variation_enabled: campaign.volume_variation_enabled ?? false,
+    volume_variation_pct: campaign.volume_variation_pct ?? 30,
+    friday_light_enabled: campaign.friday_light_enabled ?? true,
+    holiday_country: campaign.holiday_country ?? "US",
+    skip_holidays: campaign.skip_holidays ?? true,
+    positive_draft_enabled: campaign.positive_draft_enabled ?? true,
   });
   const save = useMutation({
     mutationFn: () => apiPut<Campaign>(`/campaigns/${campaign.id}`, s),
@@ -1605,6 +1630,37 @@ export function SettingsTab({ campaign }: { campaign: Campaign }) {
                     {m === 0 ? "Off" : `±${m}m`}
                   </button>
                 ))}
+              </div>
+            </div>
+            {([
+              ["inbox_guardrail_enabled", "Per-inbox guardrail + auto-rest", "Rest an inbox that crosses the bounce/complaint thresholds below, then ramp it back over 3 days."],
+              ["volume_variation_enabled", "Daily volume variation", "Each inbox sends a different amount each day within the band below — humans never send exactly the same number daily."],
+              ["friday_light_enabled", "Lighter Fridays", "Scale Friday volume to 80% when variation is on."],
+              ["skip_holidays", "Skip holidays", campaign.next_holiday ? `Next skipped day: ${campaign.next_holiday}.` : "Don't send on the selected country's holidays."],
+              ["positive_draft_enabled", "Positive-reply draft", "On Interested / Meeting booked, prepare a human-tone draft in Master Inbox for your review. Never auto-sends."],
+            ] as const).map(([k, l, d]) => (
+              <label key={k} className="flex cursor-pointer items-center justify-between gap-4 px-5 py-3.5">
+                <div><p className="text-sm font-medium text-foreground">{l}</p><p className="text-xs text-muted-foreground">{d}</p></div>
+                <Switch checked={s[k]} onCheckedChange={(v) => setS({ ...s, [k]: v })} data-testid={`settings-${k}-switch`} />
+              </label>
+            ))}
+            <div className="grid grid-cols-2 gap-3 px-5 py-3.5">
+              <div className="space-y-1.5"><Label>Guardrail bounce %</Label><Input type="number" min={0.1} step={0.1} value={s.guardrail_bounce_rate_pct} onChange={(e) => setS({ ...s, guardrail_bounce_rate_pct: Number(e.target.value) || 5 })} data-testid="settings-guardrail-bounce-input" /></div>
+              <div className="space-y-1.5"><Label>Guardrail complaint %</Label><Input type="number" min={0.1} step={0.1} value={s.guardrail_complaint_rate_pct} onChange={(e) => setS({ ...s, guardrail_complaint_rate_pct: Number(e.target.value) || 2 })} data-testid="settings-guardrail-complaint-input" /></div>
+              <div className="space-y-1.5"><Label>Min sent before resting</Label><Input type="number" min={10} value={s.guardrail_min_sent} onChange={(e) => setS({ ...s, guardrail_min_sent: Math.max(10, Number(e.target.value) || 50) })} data-testid="settings-guardrail-min-sent-input" /></div>
+              <div className="space-y-1.5"><Label>Rest days</Label><Input type="number" min={1} max={30} value={s.guardrail_rest_days} onChange={(e) => setS({ ...s, guardrail_rest_days: Math.min(30, Math.max(1, Number(e.target.value) || 3)) })} data-testid="settings-guardrail-rest-days-input" /></div>
+              <div className="space-y-1.5"><Label>Domain cap / day (0 = off)</Label><Input type="number" min={0} value={s.domain_daily_cap} onChange={(e) => setS({ ...s, domain_daily_cap: Math.max(0, Number(e.target.value) || 0) })} data-testid="settings-domain-cap-input" /></div>
+              <div className="space-y-1.5"><Label>Volume variation ±%</Label><Input type="number" min={0} max={80} value={s.volume_variation_pct} onChange={(e) => setS({ ...s, volume_variation_pct: Math.min(80, Math.max(0, Number(e.target.value) || 0)) })} data-testid="settings-volume-variation-input" /></div>
+              <div className="space-y-1.5"><Label>Holiday country</Label>
+                <Select value={s.holiday_country} onValueChange={(v: string) => setS({ ...s, holiday_country: v as typeof s.holiday_country })}>
+                  <SelectTrigger className="w-full" data-testid="settings-holiday-country"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="US">United States</SelectItem>
+                    <SelectItem value="UK">United Kingdom</SelectItem>
+                    <SelectItem value="IN">India</SelectItem>
+                    <SelectItem value="none">None</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
           </div>
