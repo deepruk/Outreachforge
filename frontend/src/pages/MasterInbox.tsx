@@ -67,7 +67,8 @@ export default function MasterInbox() {
   const threads = useQuery({
     queryKey: ["threads", folder, q],
     queryFn: () => apiGet<Thread[]>(`/inbox/threads?label=${folder}&q=${encodeURIComponent(q)}`),
-    refetchInterval: 60000,
+    refetchInterval: 120000,
+    refetchIntervalInBackground: false,
   });
   const detail = useQuery({
     queryKey: ["thread", selected],
