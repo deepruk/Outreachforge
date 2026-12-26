@@ -22,8 +22,9 @@ export default function NotificationBell() {
   const q = useQuery({
     queryKey: ["notifications"],
     queryFn: () => apiGet<NotificationList>("/notifications"),
-    refetchInterval: 15000,
-    refetchIntervalInBackground: true,
+    // Notifications should not keep polling when the app is backgrounded.
+    refetchInterval: 60000,
+    refetchIntervalInBackground: false,
   });
   const openThread = (n: Notification) => {
     void apiPost(`/notifications/${n.id}/read`).then(() => qc.invalidateQueries({ queryKey: ["notifications"] }));
