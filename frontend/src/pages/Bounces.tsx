@@ -22,7 +22,7 @@ export default function Bounces() {
   const query = useQuery({
     queryKey: ["bounces"],
     queryFn: () => apiGet<BounceResponse>("/inbox/bounces"),
-    refetchInterval: 60000,
+    refetchInterval: 120000, refetchIntervalInBackground: false,
   });
   const items = query.data?.items ?? [];
   return (
