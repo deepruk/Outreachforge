@@ -1477,7 +1477,7 @@ async def _sync_loop() -> None:
     32-43 minutes (observed 2026-12-17/18). Per-sender locks still prevent
     manual + background sync of the same mailbox overlapping.
     """
-    interval = max(30, int(os.environ.get("IMAP_SYNC_INTERVAL_SECONDS", "120")))
+    interval = max(30, int(os.environ.get("IMAP_SYNC_INTERVAL_SECONDS", "180")))
     while True:
         try:
             await sync_tick()
