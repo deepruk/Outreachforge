@@ -218,7 +218,7 @@ export default function AppShell({ children, wide }: { children: ReactNode; wide
   const navigate = useNavigate();
   const { resolvedTheme, setTheme } = useTheme();
   const me = useQuery({ queryKey: ["me"], queryFn: () => apiGet<User>("/auth/me"), retry: false });
-  const counts = useQuery({ queryKey: ["inbox-counts"], queryFn: () => apiGet<InboxCounts>("/inbox/counts"), enabled: me.isSuccess, refetchInterval: 60000 });
+  const counts = useQuery({ queryKey: ["inbox-counts"], queryFn: () => apiGet<InboxCounts>("/inbox/counts"), enabled: me.isSuccess, refetchInterval: 120000, refetchIntervalInBackground: false });
   const senders = useQuery({ queryKey: ["senders"], queryFn: () => apiGet<Sender[]>("/senders"), enabled: me.isSuccess });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
