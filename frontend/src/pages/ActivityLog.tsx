@@ -42,7 +42,8 @@ export default function ActivityLog() {
     // Reuse a recent result immediately when navigating back, while keeping
     // the live feed fresh in the background every 10 seconds.
     staleTime: 8000,
-    refetchInterval: 10000,
+    refetchInterval: 30000,
+    refetchIntervalInBackground: false,
   });
   const d = q.isError ? undefined : q.data;
   const nextInbox = (d?.inboxes ?? []).filter((i) => i.next_available_at).sort((a, b) => a.next_available_at!.localeCompare(b.next_available_at!))[0];
