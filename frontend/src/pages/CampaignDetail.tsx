@@ -21,7 +21,7 @@ function useNow(ms = 1000) {
 }
 
 function LiveBar({ campaign }: { campaign: Campaign }) {
-  const live = useQuery({ queryKey: ["campaign-live", campaign.id, campaign.status], queryFn: () => apiGet<CampaignLive>(`/campaigns/${campaign.id}/live`), refetchInterval: 10000 });
+  const live = useQuery({ queryKey: ["campaign-live", campaign.id, campaign.status], queryFn: () => apiGet<CampaignLive>(`/campaigns/${campaign.id}/live`), refetchInterval: campaign.status === "active" ? 30000 : false, refetchIntervalInBackground: false });
   const nowMs = useNow();
   const d = live.isError ? undefined : live.data;
   let next = "N/A";
