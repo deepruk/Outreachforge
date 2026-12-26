@@ -149,7 +149,7 @@ export default function CampaignDetail() {
   const qc = useQueryClient();
   const [confirmDel, setConfirmDel] = useState(false);
   const [launchWarn, setLaunchWarn] = useState<null | { score: number; label: string; critical: number; warnings: number }>(null);
-  const c = useQuery({ queryKey: ["campaign", id], queryFn: () => apiGet<Campaign>(`/campaigns/${id}`), refetchInterval: 30000 });
+  const c = useQuery({ queryKey: ["campaign", id], queryFn: () => apiGet<Campaign>(`/campaigns/${id}`), refetchInterval: 60000, refetchIntervalInBackground: false });
   const refresh = (data: Campaign) => {
     qc.setQueryData(["campaign", id], data);
     qc.invalidateQueries({ queryKey: ["campaigns"] });
